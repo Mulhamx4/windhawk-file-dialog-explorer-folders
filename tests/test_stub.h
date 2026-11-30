@@ -41,3 +41,18 @@ inline BOOL Wh_SetStringValue(PCWSTR name, PCWSTR value) {
     TestStore()[name] = value;
     return TRUE;
 }
+
+// Integers live in the same store, as text, like in Windhawk's INI storage.
+inline int Wh_GetIntValue(PCWSTR name, int defaultValue) {
+    auto it = TestStore().find(name);
+    return it == TestStore().end() || it->second.empty() ? defaultValue : std::stoi(it->second);
+}
+
+inline BOOL Wh_SetIntValue(PCWSTR name, int value) {
+    TestStore()[name] = std::to_wstring(value);
+    return TRUE;
+}
+
+inline BOOL Wh_SetFunctionHook(void*, void*, void**) {
+    return TRUE;
+}

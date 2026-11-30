@@ -27,6 +27,9 @@ PCWSTR Wh_GetStringSetting(PCWSTR, ...) { return L""; }
 void Wh_FreeStringSetting(PCWSTR) {}
 size_t Wh_GetStringValue(PCWSTR, PWSTR b, size_t) { b[0] = 0; return 0; }
 BOOL Wh_SetStringValue(PCWSTR, PCWSTR) { return TRUE; }
+int Wh_GetIntValue(PCWSTR, int d) { return d; }
+BOOL Wh_SetIntValue(PCWSTR, int) { return TRUE; }
+BOOL Wh_SetFunctionHook(void*, void*, void**) { return TRUE; }
 STUBS
 
 for CXX in $CXX_LIST; do

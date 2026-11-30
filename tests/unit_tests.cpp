@@ -91,6 +91,48 @@ void TestProgramFolders() {
     CHECK(LoadList(kProgramFoldersKey).size() == 2);
 }
 
+void TestListStorage() {
+    TestStore().clear();
+    SaveList(kPinnedKey, {L"C:\\A", L"C:\\B", L"C:\\C"});
+    CHECK(TestStore()[L"pinnedCount"] == L"3");
+    CHECK(TestStore()[L"pinned1"] == L"C:\\B");  // one value per entry, no line breaks
+    SaveList(kPinnedKey, {L"C:\\Z"});
+    CHECK((LoadPinned() == List{L"C:\\Z"}));
+    CHECK(TestStore()[L"pinned1"].empty());  // entries past the end are cleared
+    CHECK(TestStore()[L"pinned2"].empty());
+    std::wstring longPath = L"C:\\" + std::wstring(30000, L'x');
+    SaveList(kRecentKey, {longPath, L"C:\\Short"});
+    CHECK((LoadRecent() == List{longPath, L"C:\\Short"}));
+}
+
+void TestMigration() {
+    TestStore().clear();
+    TestStore()[L"recentFolders"] = L"C:\\R1\nC:\\R2\n";
+    TestStore()[L"pinnedFolders"] = L"C:\\P1\n";
+    TestStore()[L"programFolders"] = L"notepad.exe\tC:\\Notes\npaint.exe\tC:\\Pics\n";
+    MigrateLegacyStorage();
+    CHECK((LoadRecent() == List{L"C:\\R1", L"C:\\R2"}));
+    CHECK((LoadPinned() == List{L"C:\\P1"}));
+    CHECK(LoadProgramFolder(L"notepad.exe") == L"C:\\Notes");
+    CHECK(LoadProgramFolder(L"paint.exe") == L"C:\\Pics");
+    CHECK(TestStore()[L"recentFolders"].empty());  // migrated once, then cleared
+    CHECK(TestStore()[L"programFolders"].empty());
+
+    // A leftover old value never overwrites lists already in the new format.
+    TestStore()[L"pinnedFolders"] = L"C:\\Old\n";
+    MigrateLegacyStorage();
+    CHECK((LoadPinned() == List{L"C:\\P1"}));
+}
+
+void TestRemotePaths() {
+    CHECK(IsRemotePath(L"\\\\server\\share\\dir"));
+    CHECK(!IsRemotePath(L"C:\\Windows"));
+    CHECK(!IsRemotePath(L"relative\\path"));
+    CHECK(DirExistsQuick(L"\\\\offline-server\\share"));  // never touched
+    CHECK(DirExistsQuick(L"C:\\Windows"));
+    CHECK(!DirExistsQuick(L"C:\\Windows\\notepad.exe"));  // a file, not a folder
+}
+
 void TestNames() {
     CHECK(LeafName(L"D:\\Work\\Photos") == L"Photos");
     CHECK(LeafName(L"D:\\Work\\Photos\\") == L"Photos");
@@ -127,6 +169,9 @@ int main() {
     TestPins();
     TestCollapsed();
     TestProgramFolders();
+    TestListStorage();
+    TestMigration();
+    TestRemotePaths();
     TestNames();
     TestTextDirection();
     if (g_failures) {

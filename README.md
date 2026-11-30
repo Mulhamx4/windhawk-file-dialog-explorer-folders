@@ -12,17 +12,7 @@
 
 هذه الإضافة تحل المشكلة:
 
-```
-┌──────────────── حفظ باسم ────────────────┐ ┌──── مجلدات المستكشف ────┐
-│                                           │ │ مفتوحة الآن في المستكشف │
-│   (نافذة ويندوز العادية كما هي)           │ │ 📁 تقارير 2026      [1] │
-│                                           │ │    D:\Work\Reports      │
-│                                           │ │ 📁 التنزيلات        [2] │
-│                                           │ │    C:\Users\...\Down…   │
-│   اسم الملف: [ تقرير نوفمبر.docx ]        │ │ مستخدمة مؤخراً          │
-│                                           │ │ 📁 صور المشروع      [3] │
-└───────────────────────────────────────────┘ └─────────────────────────┘
-```
+![اللوحة بجانب نافذة «حفظ باسم» في المفكرة](images/screenshot.png)
 
 ## المزايا
 
@@ -80,7 +70,10 @@
 | الإعداد | الافتراضي | الوصف |
 |---|---|---|
 | Show the folders panel | مفعّل | إظهار اللوحة. إذا أطفأته تبقى الاختصارات والانتقال التلقائي تعمل |
-| Auto-jump to the last Explorer folder | مطفأ | عند فتح نافذة حفظ، تنتقل تلقائياً لآخر مجلد في المستكشف |
+| Auto-jump when a dialog opens | مطفأ | عند فتح نافذة حفظ، تنتقل تلقائياً لمجلد (حسب الإعداد التالي) |
+| Auto-jump target | The last File Explorer folder | آخر مجلد في المستكشف، أو آخر مجلد استخدمته في نفس البرنامج |
+| Show Quick Access folders | مفعّل | إظهار قسم «الوصول السريع» |
+| Excluded programs | فارغ | برامج لا تعمل فيها الإضافة (أعد تشغيل البرنامج بعد التغيير) |
 | Keyboard shortcuts | مفعّل | `Ctrl+G` و`Alt+1..9` |
 | Show recent folders | مفعّل | إظهار قسم «مستخدمة مؤخراً» |
 | Number of recent folders | 8 | من 0 إلى 20 |
@@ -93,11 +86,13 @@
 ```
  كل برنامج (Word, Chrome, ...)
  ┌──────────────────────────────────────────────────────────────────┐
- │  Windhawk يحقن الإضافة ─► Wh_ModInit ينشئ خيطاً (thread) خاصاً     │
+ │  Windhawk يحقن الإضافة ─► Wh_ModInit لا يبدأ شيئاً حتى تُحمَّل      │
+ │  comdlg32.dll (مكتبة نوافذ الملفات)، ثم ينشئ خيطاً خاصاً          │
  │                                                                  │
  │  الخيط الخاص:                                                    │
  │   1. SetWinEventHook: ينتظر ظهور نافذة #32770 في هذا البرنامج     │
- │   2. يتأكد أنها نافذة ملفات (فيها SHELLDLL_DefView + حقل اسم ملف) │
+ │   2. يتأكد أنها نافذة ملفات: إجراؤها من comdlg32، وفيها          │
+ │      SHELLDLL_DefView وحقل اسم ملف                               │
  │   3. يسأل المستكشف عن نوافذه عبر COM:                            │
  │        ShellWindows ► IShellBrowser ► IFolderView ► المسار       │
  │      ويرتبها حسب Z-order والتبويب النشط                          │
@@ -113,11 +108,27 @@
 ```
 
 **قرارات التصميم:**
-- **خيط منفصل لكل برنامج:** استعلامات COM للمستكشف قد تتأخر، فلا يجوز أن تجمّد واجهة البرنامج. الخيط ينام في `GetMessage` ولا يستهلك شيئاً حتى تظهر نافذة.
+- **لا شيء قبل الحاجة:** البرنامج الذي لا يحمّل `comdlg32.dll` (الخدمات وأدوات سطر الأوامر وأغلب برامج الخلفية) لا يحصل على خيط ولا COM ولا hook. والبرامج المستثناة لا تُحمَّل فيها الإضافة أصلاً.
+- **خيط منفصل لكل برنامج:** استعلامات COM للمستكشف قد تتأخر، فلا يجوز أن تجمّد واجهة البرنامج. الخيط ينام في `GetMessage` حتى تظهر نافذة، ومقاساته دائماً بالبكسل الحقيقي (Per-Monitor DPI) مهما كان البرنامج.
+- **إيقاف آمن:** الخيط ينتظر انتهاء أي استدعاء لـ hooks الإضافة قبل أن تُزال الإضافة من الذاكرة.
 - **الانتقال عبر `IShellBrowser::BrowseObject`:** النافذة نفسها تنتقل للمجلد، بدون كتابة في حقل اسم الملف وبدون ضغط زر الحفظ. الطريقة الأولى (كتابة المسار ثم IDOK) كانت تحفظ الملف بالخطأ في مفكرة ويندوز 11، فأُلغيت. إذا لم تُرجع نافذة الـ IShellBrowser فلا يحدث شيء، ويُكتب سطر في السجل.
 - **تنفيذ الانتقال على خيط النافذة نفسها:** عناصر الواجهة وكائنات COM يجب استدعاؤها من الخيط الذي يملكها.
-- **عدم لمس مسارات الشبكة:** لا نفحص وجود مسارات UNC (`\\server\share`) حتى لا تتجمد الإضافة إذا كان الخادم غير متصل.
-- **التخزين:** المجلدات الحديثة محفوظة في تخزين الإضافة (`Wh_SetStringValue`)، فتكون مشتركة بين كل البرامج.
+- **عدم لمس مسارات الشبكة:** لا نفحص وجود مسارات UNC (`\\server\share`) ولا أقراص الشبكة المربوطة بحرف، حتى لا تتجمد الإضافة إذا كان الخادم غير متصل.
+- **التخزين:** المجلدات المثبتة والحديثة ومجلد كل برنامج محفوظة في تخزين الإضافة، قيمة لكل مجلد مع عدّاد (`pinnedCount`، `pinned0`…)، فتعمل أيضاً مع نسخة Windhawk المحمولة. تُنقل قوائم الإصدار 1.4 وما قبله تلقائياً مرة واحدة.
+
+## الفرق عن Quick Explorer Switcher
+
+في المتجر إضافة اسمها [Quick Explorer Switcher](https://windhawk.net/mods/quick-explorer-switcher) تضيف مجلدات المستكشف **داخل** القائمة الجانبية لنافذة الحفظ. هذه الإضافة مختلفة في الفكرة نفسها:
+
+| | Quick Explorer Switcher | هذه الإضافة |
+|---|---|---|
+| الطريقة | تعدّل محتوى نافذة الحفظ (القائمة الجانبية) | لا تعدّل نافذة الحفظ ولا المستكشف إطلاقاً، لوحة إضافية بجانبها فقط |
+| النوافذ القديمة (Explorer-style) | غير مدعومة | مدعومة |
+| بدون مستكشف مفتوح | لا شيء | المثبتة والوصول السريع والحديثة |
+| الاختصارات | — | `Ctrl+G` و`Alt+1..9` |
+| الانتقال التلقائي | لآخر مجلد في المستكشف | لآخر مجلد في المستكشف، أو لآخر مجلد في نفس البرنامج |
+
+الإضافتان تعملان معاً بدون تعارض، فهذه الإضافة خيار إضافي لمن يريد لوحة مستقلة.
 
 ## القيود المعروفة
 
@@ -149,7 +160,8 @@
 - Works with any program that uses the standard Windows file dialog (old and new styles).
 - Lists open Explorer folders, most recently used first, including Windows 11 Explorer tabs, plus recent folders shared across programs.
 - Shortcuts inside the dialog: `Ctrl+G` jumps to the last active Explorer folder, `Alt+1`…`Alt+9` jump to the numbered folders.
-- Optional auto-jump when a dialog opens. Light/dark theme and English/Arabic (RTL) UI.
+- Pinned, Quick Access and recent folders; optional auto-jump when a dialog opens (to the last Explorer folder or the last folder used in that program). Light/dark theme and English/Arabic (RTL) UI.
+- Unlike [Quick Explorer Switcher](https://windhawk.net/mods/quick-explorer-switcher), which adds folders into the dialog's navigation pane, this mod never changes the dialog or File Explorer: it shows a separate panel next to the dialog, and also supports the older Explorer-style dialogs. Both mods can be used together.
 
 **Install (editor):** Windhawk → *Create a new mod* → paste [`mods/file-dialog-explorer-folders.wh.cpp`](mods/file-dialog-explorer-folders.wh.cpp) → *Compile mod* → *Exit editing mode*, then restart the programs you want it in.
 
