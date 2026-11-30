@@ -43,7 +43,7 @@
 ### الطريقة 1: من محرر Windhawk (للتجربة الآن)
 1. ثبّت Windhawk من https://windhawk.net إن لم يكن مثبتاً.
 2. افتح Windhawk ثم اضغط **Create a new mod**.
-3. احذف كل النص في المحرر، والصق محتوى الملف [`mods/file-dialog-explorer-folders.wh.cpp`](mods/file-dialog-explorer-folders.wh.cpp) كاملاً.
+3. حمّل ملف الإضافة من آخر إصدار في [Releases](https://github.com/Mulhamx4/windhawk-file-dialog-explorer-folders/releases/latest) (`file-dialog-explorer-folders.wh.cpp`)، ثم احذف كل النص في المحرر والصق محتوى الملف كاملاً.
 4. اضغط **Compile mod** (`Ctrl+B`) وانتظر رسالة النجاح.
 5. اضغط **Exit editing mode**. الإضافة الآن مفعّلة.
 6. **أعد تشغيل البرامج المفتوحة**. الإضافة تُحقن في البرامج التي تبدأ بعد تفعيلها، أو عند إعادة تحميلها.

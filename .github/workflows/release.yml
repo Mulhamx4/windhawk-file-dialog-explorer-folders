@@ -1,0 +1,37 @@
+name: Release
+
+# Publishes the mod file as a GitHub release whenever @version changes on main.
+on:
+  push:
+    branches: [main]
+    paths: [mods/file-dialog-explorer-folders.wh.cpp]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the release if this version has none
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MOD=mods/file-dialog-explorer-folders.wh.cpp
+          VERSION=$(sed -n 's|^// @version *||p' "$MOD" | tr -d '\r')
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists"
+            exit 0
+          fi
+          git log -1 --format=%B > notes.md
+          cat >> notes.md <<'EOF'
+
+          ## Install
+          1. Download `file-dialog-explorer-folders.wh.cpp` below.
+          2. In Windhawk, click **Create a new mod**, replace the editor text with the file's contents, then click **Compile mod**.
+          3. Restart the programs whose Open/Save dialogs you use.
+          EOF
+          gh release create "$TAG" "$MOD" --title "Explorer Folders in File Dialogs $VERSION" --notes-file notes.md --target "$GITHUB_SHA"
