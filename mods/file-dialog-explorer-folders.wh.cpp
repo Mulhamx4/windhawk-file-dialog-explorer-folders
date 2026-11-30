@@ -2,12 +2,12 @@
 // @id              file-dialog-explorer-folders
 // @name            Explorer Folders in File Dialogs
 // @description     Shows the folders you have open in File Explorer next to every Open/Save dialog, so you can jump to them with one click
-// @version         1.1
+// @version         1.2
 // @author          Mulhamx4
 // @github          https://github.com/Mulhamx4
 // @homepage        https://github.com/Mulhamx4/windhawk-file-dialog-explorer-folders
 // @include         *
-// @compilerOptions -lole32 -loleaut32 -lshell32 -lgdi32 -ldwmapi
+// @compilerOptions -lole32 -loleaut32 -lshell32 -lgdi32 -ldwmapi -lcomctl32
 // @license         MIT
 // ==/WindhawkMod==
 
@@ -21,13 +21,20 @@ shows up next to it with:
 * **The folders open in File Explorer right now.** The most recently used
   window comes first, and Windows 11 Explorer tabs are supported.
 * **Recently used folders.**
+* **Pinned folders** that always stay at the top, with the same numbers.
 
 Click a folder and the dialog jumps there right away. If you typed a file
 name in a Save dialog, the mod keeps it.
 
+Right-click a folder to pin or unpin it, remove it from the recent list, open
+it in File Explorer, or copy its path. Hover over a folder to see its full
+path. Click the panel title to collapse the panel to a thin bar, and again to
+expand it. The folder the dialog is showing right now is marked with a bar.
+
 ## Keyboard shortcuts (inside an Open/Save dialog)
 * `Ctrl+G` jumps to the last active File Explorer folder.
-* `Alt+1` … `Alt+9` jump to the numbered folders in the panel.
+* `Alt+1` … `Alt+9` jump to the numbered folders in the panel. Pinned folders
+  come first, so their numbers don't change.
 
 ## Options
 * **Auto-jump:** when a dialog opens, it goes straight to the folder you were
@@ -52,6 +59,8 @@ name in a Save dialog, the mod keeps it.
 المجلدات المفتوحة الآن في مستكشف الملفات والمجلدات المستخدمة مؤخراً. اضغط على
 أي مجلد لتنتقل إليه النافذة فوراً، ويبقى اسم الملف الذي كتبته كما هو.
 الاختصارات: `Ctrl+G` لآخر مجلد في المستكشف، و`Alt+1` … `Alt+9` للمجلدات المرقّمة.
+اضغط بالزر الأيمن على أي مجلد لتثبيته أعلى اللوحة، أو حذفه من الحديثة، أو فتحه
+في المستكشف، أو نسخ مساره. اضغط على عنوان اللوحة لتصغيرها أو تكبيرها.
 */
 // ==/WindhawkModReadme==
 
@@ -91,6 +100,7 @@ name in a Save dialog, the mod keeps it.
 
 #include <windows.h>
 #include <windowsx.h>
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <exdisp.h>
 #include <servprov.h>
@@ -99,7 +109,6 @@ name in a Save dialog, the mod keeps it.
 
 #include <algorithm>
 #include <atomic>
-#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -151,9 +160,22 @@ constexpr UINT WM_APP_SETTINGS = WM_APP + 2;
 constexpr UINT_PTR TIMER_WATCH = 1;
 constexpr UINT_PTR TIMER_REFRESH = 2;
 constexpr UINT_PTR TIMER_AUTONAV = 3;
-constexpr UINT_PTR TIMER_RESTORE = 4;
+constexpr UINT_PTR TIMER_TOOLTIP = 4;
 constexpr WPARAM kNavMagic = 0x46444546;  // guards our registered message
+constexpr int kHotkeyLastExplorer = 100;  // Ctrl+G; Alt+digit sends 0..8
 constexpr size_t kMaxStoredRecent = 30;
+constexpr size_t kMaxPinned = 20;
+constexpr PCWSTR kRecentKey = L"recentFolders";
+constexpr PCWSTR kPinnedKey = L"pinnedFolders";
+constexpr PCWSTR kCollapsedKey = L"panelCollapsed";
+
+enum MenuCommand : UINT {
+    CMD_PIN = 1,
+    CMD_UNPIN,
+    CMD_REMOVE_RECENT,
+    CMD_OPEN_EXPLORER,
+    CMD_COPY_PATH,
+};
 constexpr int kFileNameComboId = 1148;    // cmb13
 constexpr int kFileNameEditId = 1152;     // edt1
 
@@ -170,19 +192,48 @@ struct Settings {
     bool arabic = false;
 };
 
+// To add a language: add a Strings table, then pick it in Str() and in the
+// "language" setting.
 struct Strings {
     PCWSTR title;
+    PCWSTR pinnedSection;
     PCWSTR openSection;
     PCWSTR recentSection;
     PCWSTR noExplorer;
+    PCWSTR menuPin;
+    PCWSTR menuUnpin;
+    PCWSTR menuRemoveRecent;
+    PCWSTR menuOpenExplorer;
+    PCWSTR menuCopyPath;
 };
 
-const Strings kStringsEn = {L"Explorer folders", L"OPEN IN FILE EXPLORER", L"RECENT",
-                            L"No File Explorer windows are open."};
-const Strings kStringsAr = {L"مجلدات المستكشف", L"مفتوحة الآن في المستكشف", L"مستخدمة مؤخراً",
-                            L"لا توجد نوافذ مستكشف ملفات مفتوحة."};
+const Strings kStringsEn = {
+    L"Explorer folders",
+    L"PINNED",
+    L"OPEN IN FILE EXPLORER",
+    L"RECENT",
+    L"No File Explorer windows are open.",
+    L"Pin to top",
+    L"Unpin",
+    L"Remove from recent",
+    L"Open in File Explorer",
+    L"Copy path",
+};
+const Strings kStringsAr = {
+    L"مجلدات المستكشف",
+    L"مثبّتة",
+    L"مفتوحة الآن في المستكشف",
+    L"مستخدمة مؤخراً",
+    L"لا توجد نوافذ مستكشف ملفات مفتوحة.",
+    L"تثبيت في الأعلى",
+    L"إلغاء التثبيت",
+    L"حذف من المستخدمة مؤخراً",
+    L"فتح في مستكشف الملفات",
+    L"نسخ المسار",
+};
 
 enum class ItemKind { Section, Folder, Message };
+enum class FolderSource { None, Pinned, Open, Recent };
 
 struct Item {
     ItemKind kind;
@@ -192,6 +243,8 @@ struct Item {
     int number = 0;
     int top = 0;
     int height = 0;
+    FolderSource source = FolderSource::None;
+    bool current = false;  // the folder the dialog is showing
 };
 
 struct FolderInfo {
@@ -229,25 +282,28 @@ int g_hover = -1;
 int g_pressed = -1;
 int g_scroll;
 bool g_trackingMouse;
+bool g_pressedTitle;
+bool g_collapsed;
+bool g_menuOpen;
+HWND g_tooltip;
+int g_tooltipItem = -1;
 std::unordered_map<std::wstring, FolderInfo> g_folderCache;
 HFONT g_fontTitle, g_fontName, g_fontPath, g_fontSection, g_fontBadge;
 UINT g_fontDpi;
 Colors g_colors;
 
-struct PendingRestore {
-    HWND edit = nullptr;
-    std::wstring oldText;
-    std::wstring target;
-} g_restore;
+// Work done on the dialog's own thread (see RunOnDialogThread).
+enum class DialogOp { Navigate, GetFolder };
 
-struct NavRequest {
+struct DialogRequest {
     HWND dlg;
-    std::wstring path;
-    HWND edit = nullptr;
-    std::wstring oldText;
-    std::wstring target;
+    DialogOp op;
+    std::wstring path;  // in for Navigate, out for GetFolder
     bool done = false;
 };
+
+void HideTooltip();
+bool LoadCollapsed();
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -293,29 +349,6 @@ bool IsOwnProcessWindow(HWND hwnd) {
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     return pid == GetCurrentProcessId();
-}
-
-std::wstring GetWindowTextStr(HWND hwnd) {
-    int len = GetWindowTextLengthW(hwnd);
-    std::wstring s(len + 1, L'\0');
-    int got = GetWindowTextW(hwnd, s.data(), len + 1);
-    s.resize(got > 0 ? got : 0);
-    return s;
-}
-
-std::optional<std::wstring> GetTextTimeout(HWND hwnd) {
-    DWORD_PTR len = 0;
-    if (!SendMessageTimeoutW(hwnd, WM_GETTEXTLENGTH, 0, 0, SMTO_ABORTIFHUNG, 1000, &len)) {
-        return std::nullopt;
-    }
-    std::wstring s(len + 1, L'\0');
-    DWORD_PTR got = 0;
-    if (!SendMessageTimeoutW(hwnd, WM_GETTEXT, len + 1, reinterpret_cast<LPARAM>(s.data()), SMTO_ABORTIFHUNG, 1000,
-                             &got)) {
-        return std::nullopt;
-    }
-    s.resize(std::min<size_t>(got, len));
-    return s;
 }
 
 UINT GetWindowDpi(HWND hwnd) {
@@ -460,13 +493,12 @@ void LoadSettings() {
 
     g_settings = s;
     g_hotkeysEnabled = s.hotkeys;
+    g_collapsed = LoadCollapsed();
 }
 
-std::vector<std::wstring> LoadRecent() {
+// Lists are stored as newline-separated paths, shared by all processes.
+std::vector<std::wstring> SplitLines(const std::wstring& all) {
     std::vector<std::wstring> list;
-    std::vector<wchar_t> buf(32768);
-    size_t n = Wh_GetStringValue(L"recentFolders", buf.data(), buf.size());
-    std::wstring all(buf.data(), std::min(n, buf.size()));
     size_t start = 0;
     while (start < all.size()) {
         size_t end = all.find(L'\n', start);
@@ -481,6 +513,53 @@ std::vector<std::wstring> LoadRecent() {
     return list;
 }
 
+std::wstring JoinLines(const std::vector<std::wstring>& list) {
+    std::wstring joined;
+    for (const auto& p : list) {
+        joined += p;
+        joined += L'\n';
+    }
+    return joined;
+}
+
+std::wstring LoadStoredString(PCWSTR key) {
+    std::vector<wchar_t> buf(32768);
+    size_t n = Wh_GetStringValue(key, buf.data(), buf.size());
+    return std::wstring(buf.data(), std::min(n, buf.size()));
+}
+
+std::vector<std::wstring> LoadList(PCWSTR key) {
+    return SplitLines(LoadStoredString(key));
+}
+
+void SaveList(PCWSTR key, const std::vector<std::wstring>& list) {
+    Wh_SetStringValue(key, JoinLines(list).c_str());
+}
+
+bool ContainsPath(const std::vector<std::wstring>& list, const std::wstring& path) {
+    return std::any_of(list.begin(), list.end(), [&](const std::wstring& p) { return SamePath(p, path); });
+}
+
+void RemovePath(std::vector<std::wstring>& list, const std::wstring& path) {
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const std::wstring& p) { return SamePath(p, path); }),
+               list.end());
+}
+
+// Moves |folders| (ordered most recent first) to the front of |list|.
+void PushFront(std::vector<std::wstring>& list, const std::vector<std::wstring>& folders, size_t maxSize) {
+    for (auto it = folders.rbegin(); it != folders.rend(); ++it) {
+        RemovePath(list, *it);
+        list.insert(list.begin(), *it);
+    }
+    if (list.size() > maxSize) {
+        list.resize(maxSize);
+    }
+}
+
+std::vector<std::wstring> LoadRecent() {
+    return LoadList(kRecentKey);
+}
+
 // |folders| is ordered most recent first.
 void RememberFolders(const std::vector<std::wstring>& folders) {
     if (folders.empty()) {
@@ -488,22 +567,40 @@ void RememberFolders(const std::vector<std::wstring>& folders) {
     }
     std::vector<std::wstring> list = LoadRecent();
     std::vector<std::wstring> before = list;
-    for (auto it = folders.rbegin(); it != folders.rend(); ++it) {
-        list.erase(std::remove_if(list.begin(), list.end(), [&](const std::wstring& p) { return SamePath(p, *it); }),
-                   list.end());
-        list.insert(list.begin(), *it);
-    }
-    if (list.size() > kMaxStoredRecent) {
-        list.resize(kMaxStoredRecent);
-    }
+    PushFront(list, folders, kMaxStoredRecent);
     if (list != before) {
-        std::wstring joined;
-        for (const auto& p : list) {
-            joined += p;
-            joined += L'\n';
-        }
-        Wh_SetStringValue(L"recentFolders", joined.c_str());
+        SaveList(kRecentKey, list);
     }
+}
+
+void ForgetRecent(const std::wstring& path) {
+    std::vector<std::wstring> list = LoadRecent();
+    RemovePath(list, path);
+    SaveList(kRecentKey, list);
+}
+
+std::vector<std::wstring> LoadPinned() {
+    return LoadList(kPinnedKey);
+}
+
+void SetPinned(const std::wstring& path, bool pinned) {
+    std::vector<std::wstring> list = LoadPinned();
+    RemovePath(list, path);
+    if (pinned) {
+        list.push_back(path);  // new pins go last so existing numbers stay
+        if (list.size() > kMaxPinned) {
+            list.erase(list.begin());
+        }
+    }
+    SaveList(kPinnedKey, list);
+}
+
+bool LoadCollapsed() {
+    return LoadStoredString(kCollapsedKey) == L"1";
+}
+
+void SaveCollapsed(bool collapsed) {
+    Wh_SetStringValue(kCollapsedKey, collapsed ? L"1" : L"0");
 }
 
 // ---------------------------------------------------------------------------
@@ -625,19 +722,27 @@ std::vector<std::wstring> GetOpenExplorerFolders() {
 }
 
 // ---------------------------------------------------------------------------
-// Navigating the dialog. The actual work runs on the dialog's own thread,
-// through a short-lived WH_CALLWNDPROC hook.
+// Work on the dialog's own thread (navigating, reading its folder). It runs
+// through a short-lived WH_CALLWNDPROC hook, because the dialog's COM objects
+// belong to that thread.
 // ---------------------------------------------------------------------------
 constexpr UINT kGetIShellBrowser = WM_USER + 7;  // CWM_GETISHELLBROWSER
 
-void NavigateOnDialogThread(NavRequest* req) {
-    // Navigate through the dialog's own IShellBrowser. This never touches the
+void HandleOnDialogThread(DialogRequest* req) {
+    // The dialog's own IShellBrowser. Navigating through it never touches the
     // file name box and never presses OK, so it cannot save or open a file.
     // (Typing "path\" into the file name box and sending IDOK was used before,
     // but some dialogs, such as Notepad's, then saved under the old name.)
     auto* browser = reinterpret_cast<IShellBrowser*>(SendMessageW(req->dlg, kGetIShellBrowser, 0, 0));
     if (!browser) {
-        Wh_Log(L"Dialog did not return an IShellBrowser; not navigating");
+        if (req->op == DialogOp::Navigate) {
+            Wh_Log(L"Dialog did not return an IShellBrowser; not navigating");
+        }
+        return;
+    }
+    if (req->op == DialogOp::GetFolder) {
+        req->path = GetBrowserFolderPath(browser);
+        req->done = !req->path.empty();
         return;
     }
     PIDLIST_ABSOLUTE pidl = nullptr;
@@ -652,17 +757,38 @@ void NavigateOnDialogThread(NavRequest* req) {
         Wh_Log(L"BrowseObject failed: 0x%08X", static_cast<unsigned>(hr));
         return;
     }
-    req->done = true;  // req->edit stays null: there is no file name to restore
+    req->done = true;
 }
 
-LRESULT CALLBACK NavCallWndProc(int code, WPARAM wParam, LPARAM lParam) {
+LRESULT CALLBACK DialogCallWndProc(int code, WPARAM wParam, LPARAM lParam) {
     if (code == HC_ACTION) {
         auto* cwp = reinterpret_cast<CWPSTRUCT*>(lParam);
         if (cwp->message == g_navMsg && cwp->wParam == kNavMagic && cwp->lParam) {
-            NavigateOnDialogThread(reinterpret_cast<NavRequest*>(cwp->lParam));
+            HandleOnDialogThread(reinterpret_cast<DialogRequest*>(cwp->lParam));
         }
     }
     return CallNextHookEx(nullptr, code, wParam, lParam);
+}
+
+// Runs |req| on the dialog's thread. Returns false if it could not run; the
+// request is then leaked on purpose, as the dialog thread may still use it.
+bool RunOnDialogThread(DialogRequest* req, UINT timeoutMs) {
+    DWORD tid = GetWindowThreadProcessId(req->dlg, nullptr);
+    HHOOK hook = SetWindowsHookExW(WH_CALLWNDPROC, DialogCallWndProc, nullptr, tid);
+    if (!hook) {
+        Wh_Log(L"SetWindowsHookEx failed: %u", GetLastError());
+        delete req;
+        return false;
+    }
+    DWORD_PTR result = 0;
+    LRESULT sent = SendMessageTimeoutW(req->dlg, g_navMsg, kNavMagic, reinterpret_cast<LPARAM>(req),
+                                       SMTO_NORMAL | SMTO_ABORTIFHUNG, timeoutMs, &result);
+    UnhookWindowsHookEx(hook);
+    if (!sent) {
+        Wh_Log(L"Dialog thread did not answer");
+        return false;
+    }
+    return true;
 }
 
 bool NavigateDialog(HWND dlg, const std::wstring& path) {
@@ -673,50 +799,30 @@ bool NavigateDialog(HWND dlg, const std::wstring& path) {
         MessageBeep(MB_ICONWARNING);
         return false;
     }
-    DWORD tid = GetWindowThreadProcessId(dlg, nullptr);
-    HHOOK hook = SetWindowsHookExW(WH_CALLWNDPROC, NavCallWndProc, nullptr, tid);
-    if (!hook) {
-        Wh_Log(L"SetWindowsHookEx failed: %u", GetLastError());
-        return false;
-    }
-    auto* req = new NavRequest{dlg, path};
-    DWORD_PTR result = 0;
-    LRESULT sent = SendMessageTimeoutW(dlg, g_navMsg, kNavMagic, reinterpret_cast<LPARAM>(req),
-                                       SMTO_NORMAL | SMTO_ABORTIFHUNG, 5000, &result);
-    UnhookWindowsHookEx(hook);
-    if (!sent) {
-        // The dialog thread might still be using the request; leak it on purpose.
-        Wh_Log(L"Navigation timed out");
+    auto* req = new DialogRequest{dlg, DialogOp::Navigate, path};
+    if (!RunOnDialogThread(req, 5000)) {
         return false;
     }
     bool done = req->done;
+    delete req;
     if (done) {
-        // Put the typed file name back once the dialog has navigated.
-        g_restore = {req->edit, req->oldText, req->target};
-        if (g_panel) {
-            SetTimer(g_panel, TIMER_RESTORE, 400, nullptr);
-        }
         RememberFolders({path});
     }
-    delete req;
     return done;
 }
 
-void RestoreFileName() {
-    PendingRestore r = g_restore;
-    g_restore = {};
-    if (!r.edit || !IsWindow(r.edit)) {
-        return;
+// The folder the dialog shows now, or empty (virtual folder, or no answer).
+std::wstring GetDialogFolder(HWND dlg) {
+    if (!dlg || !IsWindow(dlg)) {
+        return {};
     }
-    std::optional<std::wstring> current = GetTextTimeout(r.edit);
-    // Leave it alone if the dialog (or the user) has already put something else there.
-    if (!current || (!current->empty() && *current != r.target)) {
-        return;
+    auto* req = new DialogRequest{dlg, DialogOp::GetFolder};
+    if (!RunOnDialogThread(req, 500)) {
+        return {};
     }
-    DWORD_PTR result;
-    SendMessageTimeoutW(r.edit, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(r.oldText.c_str()), SMTO_ABORTIFHUNG, 1000,
-                        &result);
-    SendMessageTimeoutW(r.edit, EM_SETSEL, r.oldText.size(), r.oldText.size(), SMTO_ABORTIFHUNG, 1000, &result);
+    std::wstring path = req->done ? req->path : std::wstring();
+    delete req;
+    return path;
 }
 
 // ---------------------------------------------------------------------------
@@ -743,7 +849,7 @@ LRESULT CALLBACK KeyboardProc(int code, WPARAM wParam, LPARAM lParam) {
             bool shift = GetKeyState(VK_SHIFT) < 0;
             int index = -1;
             if (ctrl && !alt && !shift && wParam == 'G') {
-                index = 0;
+                index = kHotkeyLastExplorer;
             } else if (alt && !ctrl && !shift && wParam >= '1' && wParam <= '9') {
                 index = static_cast<int>(wParam - '1');
             }
@@ -851,30 +957,78 @@ void ClampScroll() {
     g_scroll = std::clamp(g_scroll, 0, maxScroll);
 }
 
+// The last path component, e.g. "Photos" for "D:\Work\Photos".
+std::wstring LeafName(std::wstring path) {
+    while (path.size() > 3 && path.back() == L'\\') {
+        path.pop_back();
+    }
+    size_t slash = path.find_last_of(L'\\');
+    return (slash != std::wstring::npos && slash + 1 < path.size()) ? path.substr(slash + 1) : path;
+}
+
+std::wstring ParentPath(std::wstring path) {
+    while (path.size() > 3 && path.back() == L'\\') {
+        path.pop_back();
+    }
+    size_t slash = path.find_last_of(L'\\');
+    return slash == std::wstring::npos ? std::wstring() : path.substr(0, slash);
+}
+
+// Folders with the same name (e.g. two "PNG" folders) get their parent
+// folder's name added, so they can be told apart.
+void DisambiguateNames(std::vector<Item>& items) {
+    std::unordered_map<std::wstring, int> counts;
+    for (const auto& item : items) {
+        if (item.kind == ItemKind::Folder) {
+            counts[ToLower(item.text)]++;
+        }
+    }
+    for (auto& item : items) {
+        if (item.kind != ItemKind::Folder || counts[ToLower(item.text)] < 2) {
+            continue;
+        }
+        std::wstring parent = LeafName(ParentPath(item.path));
+        if (!parent.empty()) {
+            item.text += L"  \x00B7  " + parent;
+        }
+    }
+}
+
 void RefreshItems(bool force) {
     std::vector<std::wstring> open = GetOpenExplorerFolders();
     RememberFolders(open);
 
+    std::vector<std::wstring> pinned;
+    for (const auto& p : LoadPinned()) {
+        if (DirExistsQuick(p)) {
+            pinned.push_back(p);
+        }
+    }
+    std::vector<std::wstring> openShown;
+    for (const auto& p : open) {
+        if (!ContainsPath(pinned, p)) {
+            openShown.push_back(p);
+        }
+    }
     std::vector<std::wstring> recent;
     if (g_settings.showRecent && g_settings.recentCount > 0) {
         for (const auto& p : LoadRecent()) {
             if (static_cast<int>(recent.size()) >= g_settings.recentCount) {
                 break;
             }
-            bool isOpen = std::any_of(open.begin(), open.end(), [&](const std::wstring& o) { return SamePath(o, p); });
-            if (!isOpen && DirExistsQuick(p)) {
+            if (!ContainsPath(open, p) && !ContainsPath(pinned, p) && DirExistsQuick(p)) {
                 recent.push_back(p);
             }
         }
     }
+    const std::wstring current = GetDialogFolder(g_curDlg);
 
-    std::wstring signature;
-    for (const auto& p : open) {
-        signature += p + L"\n";
-    }
-    signature += L"\x01";
-    for (const auto& p : recent) {
-        signature += p + L"\n";
+    std::wstring signature = current + L"\x02";
+    for (const auto* list : {&pinned, &openShown, &recent}) {
+        for (const auto& p : *list) {
+            signature += p + L"\n";
+        }
+        signature += L"\x01";
     }
     if (!force && signature == g_signature) {
         return;
@@ -887,29 +1041,41 @@ void RefreshItems(bool force) {
 
     g_items.clear();
     int number = 0;
-    auto addFolder = [&](const std::wstring& p) {
+    auto addFolder = [&](const std::wstring& p, FolderSource source) {
         const FolderInfo& info = GetFolderInfo(p);
         Item item{ItemKind::Folder, info.name, p, info.icon};
         item.number = ++number;
+        item.source = source;
+        item.current = !current.empty() && SamePath(p, current);
         g_items.push_back(item);
     };
 
-    g_items.push_back({ItemKind::Section, Str().openSection});
-    if (open.empty()) {
-        g_items.push_back({ItemKind::Message, Str().noExplorer});
+    if (!pinned.empty()) {
+        g_items.push_back({ItemKind::Section, Str().pinnedSection});
+        for (const auto& p : pinned) {
+            addFolder(p, FolderSource::Pinned);
+        }
     }
-    for (const auto& p : open) {
-        addFolder(p);
+    if (open.empty()) {
+        g_items.push_back({ItemKind::Section, Str().openSection});
+        g_items.push_back({ItemKind::Message, Str().noExplorer});
+    } else if (!openShown.empty()) {  // empty when every open folder is pinned
+        g_items.push_back({ItemKind::Section, Str().openSection});
+        for (const auto& p : openShown) {
+            addFolder(p, FolderSource::Open);
+        }
     }
     if (!recent.empty()) {
         g_items.push_back({ItemKind::Section, Str().recentSection});
         for (const auto& p : recent) {
-            addFolder(p);
+            addFolder(p, FolderSource::Recent);
         }
     }
+    DisambiguateNames(g_items);
 
     LayoutItems();
     if (g_panel) {
+        HideTooltip();
         ClampScroll();
         g_hover = -1;
         InvalidateRect(g_panel, nullptr, FALSE);
@@ -1045,20 +1211,38 @@ void PaintPanel(HDC target) {
     const int pad = Sc(10);
     const int titleH = TitleHeight();
 
-    // Title
-    RECT titleRc = {pad + Sc(4), 0, W - pad - Sc(4), titleH};
+    // Title, with an arrow that shows the title collapses/expands the panel
+    const int arrow = Sc(5);
+    RECT titleRc = Mirror({pad + Sc(4), 0, W - pad - Sc(4) - arrow * 3, titleH}, W);
     SelectObject(dc, g_fontTitle);
     SetTextColor(dc, g_colors.text);
     SetBkMode(dc, TRANSPARENT);
     DrawTextW(dc, Str().title, -1, &titleRc, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX | align);
-    FillSolid(dc, {0, titleH - 1, W, titleH}, g_colors.separator);
+    {
+        const int cx = rtl ? pad + Sc(4) + arrow : W - pad - Sc(4) - arrow;
+        const int cy = titleH / 2;
+        // Points up when expanded (click to collapse), down when collapsed.
+        const int dir = g_collapsed ? 1 : -1;
+        POINT tri[3] = {{cx - arrow, cy - dir * arrow / 2}, {cx + arrow, cy - dir * arrow / 2},
+                        {cx, cy + dir * arrow / 2 + dir}};
+        HBRUSH brush = CreateSolidBrush(g_colors.sub);
+        HGDIOBJ oldBrush = SelectObject(dc, brush);
+        HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+        Polygon(dc, tri, 3);
+        SelectObject(dc, oldPen);
+        SelectObject(dc, oldBrush);
+        DeleteObject(brush);
+    }
+    if (!g_collapsed) {
+        FillSolid(dc, {0, titleH - 1, W, titleH}, g_colors.separator);
+    }
     SetBkMode(dc, TRANSPARENT);
 
     // Items
     HRGN clip = CreateRectRgn(0, titleH, W, H);
     SelectClipRgn(dc, clip);
     const int base = titleH + Sc(4) - g_scroll;
-    for (size_t i = 0; i < g_items.size(); i++) {
+    for (size_t i = 0; i < (g_collapsed ? 0 : g_items.size()); i++) {
         const Item& item = g_items[i];
         const int y = base + item.top;
         if (y + item.height < titleH || y > H) {
@@ -1083,6 +1267,14 @@ void PaintPanel(HDC target) {
                 RECT row = {pad / 2, y + Sc(2), W - pad / 2, y + item.height - Sc(2)};
                 if (static_cast<int>(i) == g_hover) {
                     FillRound(dc, row, g_colors.hover, Sc(8));
+                }
+                if (item.current) {
+                    // Accent bar: the dialog is showing this folder now.
+                    const int barH = Sc(16);
+                    RECT bar = Mirror({row.left, y + (item.height - barH) / 2, row.left + Sc(3),
+                                       y + (item.height - barH) / 2 + barH},
+                                      W);
+                    FillRound(dc, bar, g_colors.accent, Sc(3));
                 }
 
                 const int iconSize = Sc(24);
@@ -1132,7 +1324,7 @@ void PaintPanel(HDC target) {
 
     // Scroll indicator
     int viewport = H - titleH - Sc(8);
-    if (g_contentHeight > viewport && viewport > 0) {
+    if (!g_collapsed && g_contentHeight > viewport && viewport > 0) {
         int trackH = H - titleH - Sc(8);
         int thumbH = std::max(Sc(24), trackH * viewport / g_contentHeight);
         int maxScroll = g_contentHeight - viewport;
@@ -1153,9 +1345,13 @@ void PaintPanel(HDC target) {
     DeleteDC(dc);
 }
 
+bool IsOnTitle(int y) {
+    return y >= 0 && y < TitleHeight();
+}
+
 int HitTest(int y) {
     const int titleH = TitleHeight();
-    if (y < titleH) {
+    if (g_collapsed || y < titleH) {
         return -1;
     }
     const int base = titleH + Sc(4) - g_scroll;
@@ -1171,7 +1367,63 @@ int HitTest(int y) {
 // ---------------------------------------------------------------------------
 // Panel window
 // ---------------------------------------------------------------------------
+// Full-path tooltip, shown after the pointer rests on a folder for a moment.
+// The V2 size works with both comctl32 v5 and v6, whichever the host loaded.
+TTTOOLINFOW ToolInfo() {
+    TTTOOLINFOW ti = {};
+    ti.cbSize = static_cast<UINT>(TTTOOLINFOW_V2_SIZE);
+    ti.hwnd = g_panel;
+    ti.uId = 1;
+    return ti;
+}
+
+void HideTooltip() {
+    KillTimer(g_panel, TIMER_TOOLTIP);
+    if (g_tooltip && g_tooltipItem >= 0) {
+        TTTOOLINFOW ti = ToolInfo();
+        ti.hwnd = g_panel;
+        ti.uId = 1;
+        SendMessageW(g_tooltip, TTM_TRACKACTIVATE, FALSE, reinterpret_cast<LPARAM>(&ti));
+    }
+    g_tooltipItem = -1;
+}
+
+void ShowTooltip() {
+    if (!g_tooltip || g_hover < 0 || g_hover >= static_cast<int>(g_items.size())) {
+        return;
+    }
+    TTTOOLINFOW ti = ToolInfo();
+    ti.hwnd = g_panel;
+    ti.uId = 1;
+    ti.lpszText = const_cast<PWSTR>(g_items[g_hover].path.c_str());
+    SendMessageW(g_tooltip, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&ti));
+    POINT pt;
+    GetCursorPos(&pt);
+    SendMessageW(g_tooltip, TTM_TRACKPOSITION, 0, MAKELPARAM(pt.x + Sc(12), pt.y + Sc(18)));
+    SendMessageW(g_tooltip, TTM_TRACKACTIVATE, TRUE, reinterpret_cast<LPARAM>(&ti));
+    g_tooltipItem = g_hover;
+}
+
+void CreateTooltip() {
+    INITCOMMONCONTROLSEX icc = {sizeof(icc), ICC_WIN95_CLASSES};
+    InitCommonControlsEx(&icc);
+    g_tooltip = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, TOOLTIPS_CLASSW, nullptr,
+                                WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP, 0, 0, 0, 0, g_panel, nullptr,
+                                ModuleInstance(), nullptr);
+    if (!g_tooltip) {
+        return;  // optional; the panel works without it
+    }
+    TTTOOLINFOW ti = ToolInfo();
+    ti.uFlags = TTF_TRACK | TTF_ABSOLUTE;
+    ti.hwnd = g_panel;
+    ti.uId = 1;
+    ti.lpszText = const_cast<PWSTR>(L"");
+    SendMessageW(g_tooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+    SendMessageW(g_tooltip, TTM_SETMAXTIPWIDTH, 0, 600);
+}
+
 void HidePanel() {
+    HideTooltip();
     if (g_panelVisible) {
         ShowWindow(g_panel, SW_HIDE);
         KillTimer(g_panel, TIMER_REFRESH);
@@ -1233,6 +1485,9 @@ void PlacePanel(bool force) {
         y = top;
         ph = bottom - top;
     }
+    if (g_collapsed) {
+        ph = TitleHeight();
+    }
     if (y + ph > work.bottom) {
         y = std::max(static_cast<int>(work.top), static_cast<int>(work.bottom) - ph);
     }
@@ -1251,6 +1506,9 @@ void PlacePanel(bool force) {
 }
 
 void Watch() {
+    if (g_menuOpen) {
+        return;  // the panel owns the foreground while its menu is open
+    }
     HWND fg = GetForegroundWindow();
     HWND cur = g_curDlg;
     bool fgOurs = fg && fg != g_panel && IsOwnProcessWindow(fg);
@@ -1290,17 +1548,131 @@ void Watch() {
     PlacePanel(false);
 }
 
+// Marks |path| as the dialog's folder right away; the next refresh confirms it.
+void MarkCurrent(const std::wstring& path) {
+    for (auto& item : g_items) {
+        item.current = item.kind == ItemKind::Folder && SamePath(item.path, path);
+    }
+    if (g_panel) {
+        InvalidateRect(g_panel, nullptr, FALSE);
+    }
+}
+
+void GoTo(HWND dlg, const std::wstring& path) {
+    if (NavigateDialog(dlg, path)) {
+        MarkCurrent(path);
+    }
+}
+
 void OnHotkey(int index, HWND dlg) {
     if (!dlg || dlg != g_curDlg.load()) {
+        return;
+    }
+    if (index == kHotkeyLastExplorer) {
+        std::vector<std::wstring> open = GetOpenExplorerFolders();
+        if (open.empty()) {
+            MessageBeep(MB_OK);
+        } else {
+            GoTo(dlg, open.front());
+        }
         return;
     }
     RefreshItems(false);
     if (const Item* item = NumberedFolder(index)) {
         std::wstring path = item->path;
-        NavigateDialog(dlg, path);
+        GoTo(dlg, path);
     } else {
         MessageBeep(MB_OK);
     }
+}
+
+void CopyTextToClipboard(HWND owner, const std::wstring& text) {
+    if (!OpenClipboard(owner)) {
+        return;
+    }
+    EmptyClipboard();
+    size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+        if (void* p = GlobalLock(mem)) {
+            memcpy(p, text.c_str(), bytes);
+            GlobalUnlock(mem);
+            if (!SetClipboardData(CF_UNICODETEXT, mem)) {
+                GlobalFree(mem);
+            }
+        } else {
+            GlobalFree(mem);
+        }
+    }
+    CloseClipboard();
+}
+
+void ShowFolderMenu(HWND hwnd, int index, POINT screenPt) {
+    if (index < 0 || index >= static_cast<int>(g_items.size())) {
+        return;
+    }
+    const Item item = g_items[index];  // copy: the list may refresh meanwhile
+    HMENU menu = CreatePopupMenu();
+    if (!menu) {
+        return;
+    }
+    const Strings& s = Str();
+    if (item.source == FolderSource::Pinned) {
+        AppendMenuW(menu, MF_STRING, CMD_UNPIN, s.menuUnpin);
+    } else {
+        AppendMenuW(menu, MF_STRING, CMD_PIN, s.menuPin);
+    }
+    if (item.source == FolderSource::Recent) {
+        AppendMenuW(menu, MF_STRING, CMD_REMOVE_RECENT, s.menuRemoveRecent);
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, CMD_OPEN_EXPLORER, s.menuOpenExplorer);
+    AppendMenuW(menu, MF_STRING, CMD_COPY_PATH, s.menuCopyPath);
+
+    // A menu needs its owner in the foreground, or it won't close when the
+    // user clicks elsewhere. Our process owns the foreground (the dialog), so
+    // this is allowed; Watch() pauses meanwhile, and the dialog gets the
+    // foreground back afterwards.
+    HWND dlg = g_curDlg;
+    HideTooltip();
+    g_menuOpen = true;
+    SetForegroundWindow(hwnd);
+    UINT flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY | (g_settings.arabic ? TPM_LAYOUTRTL : 0);
+    UINT cmd = static_cast<UINT>(TrackPopupMenuEx(menu, flags, screenPt.x, screenPt.y, hwnd, nullptr));
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+    g_menuOpen = false;
+
+    if (cmd != CMD_OPEN_EXPLORER && dlg && IsWindow(dlg)) {
+        SetForegroundWindow(dlg);
+    }
+    switch (cmd) {
+        case CMD_PIN:
+            SetPinned(item.path, true);
+            break;
+        case CMD_UNPIN:
+            SetPinned(item.path, false);
+            break;
+        case CMD_REMOVE_RECENT:
+            ForgetRecent(item.path);
+            break;
+        case CMD_OPEN_EXPLORER:
+            ShellExecuteW(nullptr, L"open", item.path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            break;
+        case CMD_COPY_PATH:
+            CopyTextToClipboard(hwnd, item.path);
+            break;
+    }
+    if (cmd == CMD_PIN || cmd == CMD_UNPIN || cmd == CMD_REMOVE_RECENT) {
+        RefreshItems(true);
+    }
+}
+
+void ToggleCollapsed() {
+    g_collapsed = !g_collapsed;
+    SaveCollapsed(g_collapsed);
+    g_hover = -1;
+    HideTooltip();
+    PlacePanel(true);
 }
 
 LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -1321,7 +1693,11 @@ LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
         case WM_SETCURSOR:
             if (LOWORD(lParam) == HTCLIENT) {
-                SetCursor(LoadCursorW(nullptr, g_hover >= 0 ? IDC_HAND : IDC_ARROW));
+                POINT pt;
+                GetCursorPos(&pt);
+                ScreenToClient(hwnd, &pt);
+                bool clickable = g_hover >= 0 || IsOnTitle(pt.y);
+                SetCursor(LoadCursorW(nullptr, clickable ? IDC_HAND : IDC_ARROW));
                 return TRUE;
             }
             break;
@@ -1334,6 +1710,10 @@ LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             int hit = HitTest(GET_Y_LPARAM(lParam));
             if (hit != g_hover) {
                 g_hover = hit;
+                HideTooltip();
+                if (hit >= 0) {
+                    SetTimer(hwnd, TIMER_TOOLTIP, 700, nullptr);
+                }
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
@@ -1342,6 +1722,8 @@ LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_MOUSELEAVE:
             g_trackingMouse = false;
             g_pressed = -1;
+            g_pressedTitle = false;
+            HideTooltip();
             if (g_hover != -1) {
                 g_hover = -1;
                 InvalidateRect(hwnd, nullptr, FALSE);
@@ -1349,20 +1731,37 @@ LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             return 0;
 
         case WM_LBUTTONDOWN:
+            HideTooltip();
             g_pressed = HitTest(GET_Y_LPARAM(lParam));
+            g_pressedTitle = IsOnTitle(GET_Y_LPARAM(lParam));
             return 0;
 
         case WM_LBUTTONUP: {
-            int hit = HitTest(GET_Y_LPARAM(lParam));
-            if (hit >= 0 && hit == g_pressed) {
+            int y = GET_Y_LPARAM(lParam);
+            int hit = HitTest(y);
+            if (g_pressedTitle && IsOnTitle(y)) {
+                ToggleCollapsed();
+            } else if (hit >= 0 && hit == g_pressed) {
                 std::wstring path = g_items[hit].path;
-                NavigateDialog(g_curDlg, path);
+                GoTo(g_curDlg, path);
             }
             g_pressed = -1;
+            g_pressedTitle = false;
+            return 0;
+        }
+
+        case WM_RBUTTONUP: {
+            int hit = HitTest(GET_Y_LPARAM(lParam));
+            if (hit >= 0) {
+                POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                ClientToScreen(hwnd, &pt);
+                ShowFolderMenu(hwnd, hit, pt);
+            }
             return 0;
         }
 
         case WM_MOUSEWHEEL: {
+            HideTooltip();
             int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             g_scroll -= delta * Sc(46) / WHEEL_DELTA;
             ClampScroll();
@@ -1389,14 +1788,14 @@ LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                     if (dlg && GetForegroundWindow() == dlg) {
                         std::vector<std::wstring> open = GetOpenExplorerFolders();
                         if (!open.empty()) {
-                            NavigateDialog(dlg, open.front());
+                            GoTo(dlg, open.front());
                         }
                     }
                     break;
                 }
-                case TIMER_RESTORE:
-                    KillTimer(hwnd, TIMER_RESTORE);
-                    RestoreFileName();
+                case TIMER_TOOLTIP:
+                    KillTimer(hwnd, TIMER_TOOLTIP);
+                    ShowTooltip();
                     break;
             }
             return 0;
@@ -1429,6 +1828,7 @@ bool EnsurePanel() {
     }
     DWORD corners = 2;  // DWMWCP_ROUND (Windows 11)
     DwmSetWindowAttribute(g_panel, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corners, sizeof(corners));
+    CreateTooltip();
     UpdateColors();
     return true;
 }
@@ -1513,8 +1913,9 @@ DWORD WINAPI WorkerThread(LPVOID) {
     }
     RemoveKeyboardHook();
     if (g_panel) {
-        DestroyWindow(g_panel);
+        DestroyWindow(g_panel);  // also destroys the tooltip it owns
         g_panel = nullptr;
+        g_tooltip = nullptr;
     }
     if (g_classRegistered) {
         UnregisterClassW(kPanelClass, ModuleInstance());

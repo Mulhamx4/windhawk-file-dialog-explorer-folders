@@ -25,7 +25,10 @@ Windhawk is a GUI app, so the user does the clicking. Your part:
   - History: 1.0 typed `path\` into the file-name box and sent `IDOK`. In Notepad (Windows 11) that saved the file under the old name in the old folder, so it was removed. Don't bring back an IDOK fallback. If a dialog returns no IShellBrowser, navigation logs and does nothing.
 - Hotkeys: `KeyboardProc` is a `WH_KEYBOARD` hook on the dialog's thread. `Alt+digit` sends a masking key (VK 0xE8) so the Alt release doesn't enter menu mode.
 - Panel: a custom-drawn `WS_POPUP` window with `WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW`, double-buffered GDI. RTL is mirrored by hand through `Mirror()` (not `WS_EX_LAYOUTRTL`). The `Watch()` timer runs every 150 ms only while a dialog exists, and `TIMER_REFRESH` every 2 s only while the panel is visible.
-- Recent folders are stored with `Wh_SetStringValue("recentFolders")` as newline-separated paths, shared across processes.
+- Stored values (`Wh_SetStringValue`, shared across processes): `recentFolders` and `pinnedFolders` as newline-separated paths, and `panelCollapsed` as "1"/"0".
+- `RunOnDialogThread` runs a `DialogRequest` on the dialog's thread: `Navigate` (BrowseObject) and `GetFolder` (the dialog's current folder, used to mark the current item).
+- Right-click menu (`ShowFolderMenu`): the panel takes the foreground while the menu is open (`g_menuOpen` pauses `Watch()`), then gives it back to the dialog.
+- Tooltip: a comctl32 tracking tooltip using `TTTOOLINFOW_V2_SIZE`, so it works whether the host loaded comctl32 v5 or v6.
 
 ## Rules for changes
 - Keep it a single `.wh.cpp` file. Windhawk mods can't have extra source files.
