@@ -1,0 +1,149 @@
+# Explorer Folders in File Dialogs
+
+**إضافة لـ [Windhawk](https://windhawk.net)** تعرض المجلدات المفتوحة في مستكشف الملفات بجانب كل نافذة **فتح** أو **حفظ باسم** في أي برنامج على ويندوز. تضغط على المجلد فتنتقل إليه النافذة مباشرة.
+
+> [English summary below](#english)
+
+---
+
+## الفكرة
+
+عندما تحفظ ملفاً من Word أو Photoshop أو المتصفح، تفتح لك نافذة ويندوز لاختيار المكان، وغالباً تبدأ في مجلد لا تريده. وفي الغالب يكون المجلد الذي تريده مفتوحاً أمامك أصلاً في مستكشف الملفات.
+
+هذه الإضافة تحل المشكلة:
+
+```
+┌──────────────── حفظ باسم ────────────────┐ ┌──── مجلدات المستكشف ────┐
+│                                           │ │ مفتوحة الآن في المستكشف │
+│   (نافذة ويندوز العادية كما هي)           │ │ 📁 تقارير 2026      [1] │
+│                                           │ │    D:\Work\Reports      │
+│                                           │ │ 📁 التنزيلات        [2] │
+│                                           │ │    C:\Users\...\Down…   │
+│   اسم الملف: [ تقرير نوفمبر.docx ]        │ │ مستخدمة مؤخراً          │
+│                                           │ │ 📁 صور المشروع      [3] │
+└───────────────────────────────────────────┘ └─────────────────────────┘
+```
+
+## المزايا
+
+| الميزة | التفاصيل |
+|---|---|
+| تعمل مع كل البرامج | أي برنامج يستخدم نافذة ويندوز العادية للفتح والحفظ، وهي أغلب البرامج: Office والمتصفحات وAdobe والمفكرة وغيرها |
+| المجلدات المفتوحة الآن | مرتبة حسب آخر استخدام، وتدعم **تبويبات ويندوز 11** (كل تبويب يظهر كمجلد) |
+| المجلدات الحديثة | آخر المجلدات التي استخدمتها، مشتركة بين كل البرامج |
+| ضغطة واحدة | تنتقل النافذة للمجلد، ويبقى **اسم الملف الذي كتبته** كما هو |
+| اختصارات لوحة المفاتيح | `Ctrl+G` لآخر مجلد في المستكشف، و`Alt+1` … `Alt+9` للمجلدات المرقّمة |
+| انتقال تلقائي (اختياري) | تفتح نافذة الحفظ مباشرة على آخر مجلد كنت تعمل عليه |
+| عربي وإنجليزي | الواجهة العربية تُعرض من اليمين لليسار، وتتبع لغة ويندوز تلقائياً |
+| فاتح وداكن | يتبع ثيم ويندوز، أو تختاره بنفسك |
+| بدون إبطاء | لا تعمل الإضافة إلا عند ظهور نافذة فتح أو حفظ، وتبقى خاملة في باقي الوقت |
+
+## التثبيت
+
+### الطريقة 1: من محرر Windhawk (للتجربة الآن)
+1. ثبّت Windhawk من https://windhawk.net إن لم يكن مثبتاً.
+2. افتح Windhawk ثم اضغط **Create a new mod**.
+3. احذف كل النص في المحرر، والصق محتوى الملف [`mods/file-dialog-explorer-folders.wh.cpp`](mods/file-dialog-explorer-folders.wh.cpp) كاملاً.
+4. اضغط **Compile mod** (`Ctrl+B`) وانتظر رسالة النجاح.
+5. اضغط **Exit editing mode**. الإضافة الآن مفعّلة.
+6. **أعد تشغيل البرامج المفتوحة**. الإضافة تُحقن في البرامج التي تبدأ بعد تفعيلها، أو عند إعادة تحميلها.
+
+### الطريقة 2: من متجر Windhawk
+بعد قبول الإضافة في [windhawk-mods](https://github.com/ramensoftware/windhawk-mods) ستظهر في Windhawk تحت **Explore**. ابحث عن *Explorer Folders in File Dialogs* واضغط **Install**.
+
+## الاستخدام
+
+1. افتح المجلد الذي تريده في مستكشف الملفات، كالعادة.
+2. اذهب لأي برنامج واضغط **حفظ باسم** أو **فتح**.
+3. ستظهر لوحة بجانب النافذة. اضغط على المجلد المطلوب.
+
+| الاختصار (داخل نافذة الفتح/الحفظ) | الوظيفة |
+|---|---|
+| `Ctrl + G` | الانتقال لآخر مجلد نشط في المستكشف |
+| `Alt + 1` … `Alt + 9` | الانتقال للمجلد بالرقم الظاهر بجانبه في اللوحة |
+| عجلة الفأرة فوق اللوحة | التمرير إذا كانت المجلدات كثيرة |
+
+## الإعدادات
+
+من Windhawk: افتح الإضافة ثم تبويب **Settings**.
+
+| الإعداد | الافتراضي | الوصف |
+|---|---|---|
+| Show the folders panel | مفعّل | إظهار اللوحة. إذا أطفأته تبقى الاختصارات والانتقال التلقائي تعمل |
+| Auto-jump to the last Explorer folder | مطفأ | عند فتح نافذة حفظ، تنتقل تلقائياً لآخر مجلد في المستكشف |
+| Keyboard shortcuts | مفعّل | `Ctrl+G` و`Alt+1..9` |
+| Show recent folders | مفعّل | إظهار قسم «مستخدمة مؤخراً» |
+| Number of recent folders | 8 | من 0 إلى 20 |
+| Panel width | 320 | عرض اللوحة بالبكسل عند تكبير 100% |
+| Theme | Follow Windows | فاتح / داكن / حسب ويندوز |
+| Language | Follow Windows | English / العربية / حسب لغة ويندوز |
+
+## كيف تعمل (للمطورين)
+
+```
+ كل برنامج (Word, Chrome, ...)
+ ┌──────────────────────────────────────────────────────────────────┐
+ │  Windhawk يحقن الإضافة ─► Wh_ModInit ينشئ خيطاً (thread) خاصاً     │
+ │                                                                  │
+ │  الخيط الخاص:                                                    │
+ │   1. SetWinEventHook: ينتظر ظهور نافذة #32770 في هذا البرنامج     │
+ │   2. يتأكد أنها نافذة ملفات (فيها SHELLDLL_DefView + حقل اسم ملف) │
+ │   3. يسأل المستكشف عن نوافذه عبر COM:                            │
+ │        ShellWindows ► IShellBrowser ► IFolderView ► المسار       │
+ │      ويرتبها حسب Z-order والتبويب النشط                          │
+ │   4. يرسم اللوحة (نافذة WS_EX_NOACTIVATE لا تسرق التركيز)         │
+ │                                                                  │
+ │  عند الضغط على مجلد:                                             │
+ │   hook مؤقت (WH_CALLWNDPROC) على خيط النافذة نفسها:              │
+ │     يكتب المسار في حقل اسم الملف ► يرسل IDOK ► النافذة تنتقل     │
+ │   ثم يُرجع اسم الملف الأصلي بعد 400ms                             │
+ │                                                                  │
+ │  الاختصارات: hook لوحة مفاتيح (WH_KEYBOARD) على خيط النافذة فقط  │
+ └──────────────────────────────────────────────────────────────────┘
+```
+
+**قرارات التصميم:**
+- **خيط منفصل لكل برنامج:** استعلامات COM للمستكشف قد تتأخر، فلا يجوز أن تجمّد واجهة البرنامج. الخيط ينام في `GetMessage` ولا يستهلك شيئاً حتى تظهر نافذة.
+- **الانتقال بكتابة المسار + IDOK:** هي الطريقة الموثّقة والمدعومة في كل إصدارات النافذة، القديمة (GetOpenFileName) والحديثة (IFileDialog). لا نعتمد على واجهات غير موثقة.
+- **تنفيذ الانتقال على خيط النافذة نفسها:** عناصر الواجهة وكائنات COM يجب استدعاؤها من الخيط الذي يملكها.
+- **عدم لمس مسارات الشبكة:** لا نفحص وجود مسارات UNC (`\\server\share`) حتى لا تتجمد الإضافة إذا كان الخادم غير متصل.
+- **التخزين:** المجلدات الحديثة محفوظة في تخزين الإضافة (`Wh_SetStringValue`)، فتكون مشتركة بين كل البرامج.
+
+## القيود المعروفة
+
+- **البرامج التي تعمل كمسؤول:** ويندوز يمنعها من قراءة نوافذ المستكشف الخاصة بالمستخدم العادي، فيظهر لها قسم «مستخدمة مؤخراً» فقط.
+- **النوافذ المخصصة:** بعض البرامج ترسم نافذة حفظ خاصة بها (مثل بعض برامج Java وQt وBlender)، وهذه لا تظهر عندها اللوحة.
+- **نافذة «اختيار مجلد»:** الضغط على المجلد يختاره ويغلق النافذة مباشرة.
+- **المجلدات الافتراضية** مثل «هذا الكمبيوتر» و«سلة المحذوفات» لا تظهر، لأنها ليست أماكن يمكن الحفظ فيها.
+
+## التجربة والتطوير
+
+- قائمة التجارب اليدوية: [TESTING.md](TESTING.md)
+- طريقة النشر في متجر Windhawk: [SUBMITTING.md](SUBMITTING.md)
+- فحص البناء على لينكس (MinGW): `./scripts/compile-check.sh`، ويعمل تلقائياً في GitHub Actions مع كل push.
+- لمعرفة ما يحدث أثناء التشغيل: في Windhawk افتح الإضافة، ثم **Advanced** ← **Debug logging**، ثم شاهد السجل من **Log**.
+
+## نسخة AutoHotkey (بديل بدون Windhawk)
+
+في مجلد [`autohotkey/`](autohotkey/) توجد نسخة أبسط بنفس الفكرة تعمل بـ AutoHotkey v2. هي سكربت واحد يعمل من خارج البرامج، بدون حقن.
+
+## الترخيص
+
+[MIT](LICENSE)
+
+---
+
+## English
+
+**A Windhawk mod that shows the folders currently open in File Explorer next to every Open/Save dialog in any program.** Click a folder and the dialog jumps there. The file name you typed is kept.
+
+- Works with any program that uses the standard Windows file dialog (old and new styles).
+- Lists open Explorer folders, most recently used first, including Windows 11 Explorer tabs, plus recent folders shared across programs.
+- Shortcuts inside the dialog: `Ctrl+G` jumps to the last active Explorer folder, `Alt+1`…`Alt+9` jump to the numbered folders.
+- Optional auto-jump when a dialog opens. Light/dark theme and English/Arabic (RTL) UI.
+
+**Install (editor):** Windhawk → *Create a new mod* → paste [`mods/file-dialog-explorer-folders.wh.cpp`](mods/file-dialog-explorer-folders.wh.cpp) → *Compile mod* → *Exit editing mode*, then restart the programs you want it in.
+
+**How it works:** a worker thread per process waits for `#32770` dialogs with a `SHELLDLL_DefView` (WinEvent hook), reads Explorer windows via `ShellWindows`/`IShellBrowser`/`IFolderView`, and shows a non-activating panel. Navigation runs on the dialog's own thread through a short-lived `WH_CALLWNDPROC` hook: it types the folder path into the file-name box and sends `IDOK`, which every version of the dialog supports, then restores the original file name.
+
+**Limitations:** elevated programs can't see a normal user's Explorer windows (only recent folders are shown). Custom-drawn dialogs (some Java/Qt apps) aren't supported. In a folder picker, clicking selects the folder and closes the dialog.

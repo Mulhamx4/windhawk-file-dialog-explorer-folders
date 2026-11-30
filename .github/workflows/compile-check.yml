@@ -1,0 +1,15 @@
+name: Compile check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64 g++-mingw-w64-i686
+      - name: Compile the mod for x64 and x86
+        run: ./scripts/compile-check.sh
