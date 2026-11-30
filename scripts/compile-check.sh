@@ -30,6 +30,7 @@ BOOL Wh_SetStringValue(PCWSTR, PCWSTR) { return TRUE; }
 int Wh_GetIntValue(PCWSTR, int d) { return d; }
 BOOL Wh_SetIntValue(PCWSTR, int) { return TRUE; }
 BOOL Wh_SetFunctionHook(void*, void*, void**) { return TRUE; }
+BOOL Wh_DeleteValue(PCWSTR) { return TRUE; }
 STUBS
 
 for CXX in $CXX_LIST; do

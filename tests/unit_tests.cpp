@@ -105,6 +105,31 @@ void TestListStorage() {
     CHECK((LoadRecent() == List{longPath, L"C:\\Short"}));
 }
 
+void TestListCache() {
+    TestStore().clear();
+    SaveList(kPinnedKey, {L"C:\\A", L"C:\\B"});
+    const std::wstring version = TestStore()[L"storageVersion"];
+    CHECK(!version.empty() && version != L"0");
+
+    // Saving the same list again writes nothing, not even a new version.
+    SaveList(kPinnedKey, {L"C:\\A", L"C:\\B"});
+    CHECK(TestStore()[L"storageVersion"] == version);
+
+    // Another process changes the list and the version: it's re-read.
+    TestStore()[L"pinned1"] = L"C:\\Other";
+    CHECK((LoadPinned() == List{L"C:\\A", L"C:\\B"}));  // same version: cached copy
+    TestStore()[L"storageVersion"] = L"12345";
+    CHECK((LoadPinned() == List{L"C:\\A", L"C:\\Other"}));
+
+    // A per-program folder is updated in place, keeping the order.
+    TestStore().clear();
+    SaveProgramFolder(L"a.exe", L"C:\\A1");
+    SaveProgramFolder(L"b.exe", L"C:\\B1");
+    SaveProgramFolder(L"a.exe", L"C:\\A2");
+    CHECK((LoadList(kProgramFoldersKey) == List{L"b.exe|C:\\B1", L"a.exe|C:\\A2"}));
+    CHECK(LoadProgramFolder(L"a.exe") == L"C:\\A2");
+}
+
 void TestMigration() {
     TestStore().clear();
     TestStore()[L"recentFolders"] = L"C:\\R1\nC:\\R2\n";
@@ -170,6 +195,7 @@ int main() {
     TestCollapsed();
     TestProgramFolders();
     TestListStorage();
+    TestListCache();
     TestMigration();
     TestRemotePaths();
     TestNames();

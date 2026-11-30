@@ -56,3 +56,8 @@ inline BOOL Wh_SetIntValue(PCWSTR name, int value) {
 inline BOOL Wh_SetFunctionHook(void*, void*, void**) {
     return TRUE;
 }
+
+inline BOOL Wh_DeleteValue(PCWSTR name) {
+    TestStore().erase(name);
+    return TRUE;
+}

@@ -73,7 +73,7 @@
 | Auto-jump when a dialog opens | مطفأ | عند فتح نافذة حفظ، تنتقل تلقائياً لمجلد (حسب الإعداد التالي) |
 | Auto-jump target | The last File Explorer folder | آخر مجلد في المستكشف، أو آخر مجلد استخدمته في نفس البرنامج |
 | Show Quick Access folders | مفعّل | إظهار قسم «الوصول السريع» |
-| Excluded programs | فارغ | برامج لا تعمل فيها الإضافة (أعد تشغيل البرنامج بعد التغيير) |
+| Excluded programs | فارغ | برامج لا تعمل فيها الإضافة، ويطبّق التغيير مباشرة |
 | Keyboard shortcuts | مفعّل | `Ctrl+G` و`Alt+1..9` |
 | Show recent folders | مفعّل | إظهار قسم «مستخدمة مؤخراً» |
 | Number of recent folders | 8 | من 0 إلى 20 |

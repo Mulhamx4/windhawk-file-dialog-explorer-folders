@@ -13,3 +13,4 @@ BOOL Wh_SetStringValue(PCWSTR valueName, PCWSTR value);
 int Wh_GetIntValue(PCWSTR valueName, int defaultValue);
 BOOL Wh_SetIntValue(PCWSTR valueName, int value);
 BOOL Wh_SetFunctionHook(void* targetFunction, void* hookFunction, void** originalFunction);
+BOOL Wh_DeleteValue(PCWSTR valueName);
