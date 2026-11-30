@@ -2,7 +2,7 @@
 // @id              file-dialog-explorer-folders
 // @name            Explorer Folders in File Dialogs
 // @description     Shows the folders you have open in File Explorer next to every Open/Save dialog, so you can jump to them with one click
-// @version         1.2
+// @version         1.3
 // @author          Mulhamx4
 // @github          https://github.com/Mulhamx4
 // @homepage        https://github.com/Mulhamx4/windhawk-file-dialog-explorer-folders
@@ -38,7 +38,12 @@ expand it. The folder the dialog is showing right now is marked with a bar.
 
 ## Options
 * **Auto-jump:** when a dialog opens, it goes straight to the folder you were
-  last working on in File Explorer.
+  last working on in File Explorer, or to the last folder you used in that
+  program.
+* **Quick Access:** also list the folders pinned or frequent in File
+  Explorer's Quick Access.
+* **Excluded programs:** programs where the mod stays off, for example
+  `photoshop.exe`.
 * Light/dark theme (or follow Windows), English/Arabic interface, panel width,
   and number of recent folders.
 
@@ -70,8 +75,19 @@ expand it. The folder the dialog is showing right now is marked with a bar.
   $name: Show the folders panel
   $description: Show a panel with File Explorer folders next to Open/Save dialogs
 - autoNavigate: false
-  $name: Auto-jump to the last Explorer folder
-  $description: When an Open/Save dialog appears, jump automatically to the most recently used File Explorer folder
+  $name: Auto-jump when a dialog opens
+  $description: When an Open/Save dialog appears, jump automatically to a folder (see the next option)
+- autoNavigateTarget: explorer
+  $name: Auto-jump target
+  $options:
+  - explorer: The last File Explorer folder
+  - program: The last folder used in this program (else the last File Explorer folder)
+- showQuickAccess: true
+  $name: Show Quick Access folders
+  $description: Also list the folders pinned or frequent in File Explorer's Quick Access
+- excludedPrograms: [""]
+  $name: Excluded programs
+  $description: File names of programs where the mod does nothing, for example photoshop.exe
 - hotkeys: true
   $name: Keyboard shortcuts
   $description: "Inside an Open/Save dialog: Ctrl+G jumps to the last Explorer folder, Alt+1 to Alt+9 jump to the numbered folders"
@@ -124,6 +140,10 @@ static const GUID kSID_STopLevelBrowser = {0x4C96BE40, 0x915C, 0x11CF, {0x99, 0x
 static const IID kIID_IShellBrowser = {0x000214E2, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 static const IID kIID_IFolderView = {0xCDE725B0, 0xCCC9, 0x4519, {0x91, 0x7E, 0x32, 0x5D, 0x72, 0xFA, 0xB4, 0xCE}};
 static const IID kIID_IPersistFolder2 = {0x1AC3D9F0, 0x175C, 0x11D1, {0x95, 0xBE, 0x00, 0x60, 0x97, 0x97, 0xEA, 0x4F}};
+static const IID kIID_IShellItem = {0x43826D1E, 0xE718, 0x42EE, {0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE}};
+static const IID kIID_IEnumShellItems = {0x70629033, 0xE363, 0x4A28, {0xA5, 0x67, 0x0D, 0xB7, 0x80, 0x06, 0xE6, 0xD7}};
+static const GUID kBHID_EnumItems = {0x94F60519, 0x2850, 0x4924, {0xAA, 0x5A, 0xD1, 0x5E, 0x84, 0x86, 0x80, 0x39}};
+constexpr wchar_t kQuickAccessFolder[] = L"shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}";
 
 template <typename T>
 class ComPtr {
@@ -161,6 +181,7 @@ constexpr UINT_PTR TIMER_WATCH = 1;
 constexpr UINT_PTR TIMER_REFRESH = 2;
 constexpr UINT_PTR TIMER_AUTONAV = 3;
 constexpr UINT_PTR TIMER_TOOLTIP = 4;
+constexpr UINT_PTR TIMER_FADE = 5;
 constexpr WPARAM kNavMagic = 0x46444546;  // guards our registered message
 constexpr int kHotkeyLastExplorer = 100;  // Ctrl+G; Alt+digit sends 0..8
 constexpr size_t kMaxStoredRecent = 30;
@@ -168,6 +189,9 @@ constexpr size_t kMaxPinned = 20;
 constexpr PCWSTR kRecentKey = L"recentFolders";
 constexpr PCWSTR kPinnedKey = L"pinnedFolders";
 constexpr PCWSTR kCollapsedKey = L"panelCollapsed";
+constexpr PCWSTR kProgramFoldersKey = L"programFolders";  // "app.exe\tpath" lines
+constexpr size_t kMaxProgramFolders = 60;
+constexpr int kMaxQuickAccess = 8;
 
 enum MenuCommand : UINT {
     CMD_PIN = 1,
@@ -181,9 +205,14 @@ constexpr int kFileNameEditId = 1152;     // edt1
 
 enum class Theme { Auto, Light, Dark };
 
+enum class AutoTarget { Explorer, Program };
+
 struct Settings {
     bool showPanel = true;
     bool autoNavigate = false;
+    AutoTarget autoTarget = AutoTarget::Explorer;
+    bool showQuickAccess = true;
+    bool excluded = false;  // this program is in the excluded list
     bool hotkeys = true;
     bool showRecent = true;
     int recentCount = 8;
@@ -197,6 +226,7 @@ struct Settings {
 struct Strings {
     PCWSTR title;
     PCWSTR pinnedSection;
+    PCWSTR quickAccessSection;
     PCWSTR openSection;
     PCWSTR recentSection;
     PCWSTR noExplorer;
@@ -210,6 +240,7 @@ struct Strings {
 const Strings kStringsEn = {
     L"Explorer folders",
     L"PINNED",
+    L"QUICK ACCESS",
     L"OPEN IN FILE EXPLORER",
     L"RECENT",
     L"No File Explorer windows are open.",
@@ -222,6 +253,7 @@ const Strings kStringsEn = {
 const Strings kStringsAr = {
     L"مجلدات المستكشف",
     L"مثبّتة",
+    L"الوصول السريع",
     L"مفتوحة الآن في المستكشف",
     L"مستخدمة مؤخراً",
     L"لا توجد نوافذ مستكشف ملفات مفتوحة.",
@@ -233,7 +265,7 @@ const Strings kStringsAr = {
 };
 
 enum class ItemKind { Section, Folder, Message };
-enum class FolderSource { None, Pinned, Open, Recent };
+enum class FolderSource { None, Pinned, QuickAccess, Open, Recent };
 
 struct Item {
     ItemKind kind;
@@ -285,6 +317,11 @@ bool g_trackingMouse;
 bool g_pressedTitle;
 bool g_collapsed;
 bool g_menuOpen;
+int g_fadeAlpha = 255;
+std::wstring g_exeName;                  // lower case, e.g. "notepad.exe"
+std::vector<std::wstring> g_quickAccess;  // read once per dialog
+std::wstring g_autoNavTarget;            // chosen when the dialog appears
+std::wstring g_lastRecordedFolder;
 HWND g_tooltip;
 int g_tooltipItem = -1;
 std::unordered_map<std::wstring, FolderInfo> g_folderCache;
@@ -464,10 +501,45 @@ bool IsSystemDarkMode() {
     return false;
 }
 
+// Lower-case file name of this process, e.g. "notepad.exe".
+std::wstring GetExeName() {
+    wchar_t path[MAX_PATH * 2];
+    DWORD n = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
+    std::wstring s(path, n < ARRAYSIZE(path) ? n : 0);
+    size_t slash = s.find_last_of(L"\\/");
+    return ToLower(slash == std::wstring::npos ? s : s.substr(slash + 1));
+}
+
+bool IsExcludedProgram() {
+    // Arrays are read by index; a missing index reads as "".
+    for (int i = 0; i < 64; i++) {
+        PCWSTR value = Wh_GetStringSetting(L"excludedPrograms[%d]", i);
+        std::wstring name = value ? value : L"";
+        Wh_FreeStringSetting(value);
+        name.erase(0, name.find_first_not_of(L" \t\""));
+        name.erase(name.find_last_not_of(L" \t\"") + 1);
+        size_t slash = name.find_last_of(L"\\/");  // accept full paths too
+        if (slash != std::wstring::npos) {
+            name = name.substr(slash + 1);
+        }
+        if (!name.empty() && ToLower(name) == g_exeName) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void LoadSettings() {
     Settings s;
     s.showPanel = Wh_GetIntSetting(L"showPanel") != 0;
     s.autoNavigate = Wh_GetIntSetting(L"autoNavigate") != 0;
+    s.showQuickAccess = Wh_GetIntSetting(L"showQuickAccess") != 0;
+    s.excluded = IsExcludedProgram();
+    PCWSTR target = Wh_GetStringSetting(L"autoNavigateTarget");
+    if (wcscmp(target, L"program") == 0) {
+        s.autoTarget = AutoTarget::Program;
+    }
+    Wh_FreeStringSetting(target);
     s.hotkeys = Wh_GetIntSetting(L"hotkeys") != 0;
     s.showRecent = Wh_GetIntSetting(L"showRecent") != 0;
     s.recentCount = std::clamp(Wh_GetIntSetting(L"recentCount"), 0, 20);
@@ -603,6 +675,34 @@ void SaveCollapsed(bool collapsed) {
     Wh_SetStringValue(kCollapsedKey, collapsed ? L"1" : L"0");
 }
 
+// The last folder a dialog showed in each program ("app.exe\tpath" lines,
+// most recent first).
+std::wstring LoadProgramFolder(const std::wstring& exe) {
+    for (const auto& line : LoadList(kProgramFoldersKey)) {
+        size_t tab = line.find(L'\t');
+        if (tab != std::wstring::npos && line.compare(0, tab, exe) == 0) {
+            return line.substr(tab + 1);
+        }
+    }
+    return {};
+}
+
+void SaveProgramFolder(const std::wstring& exe, const std::wstring& path) {
+    if (exe.empty() || path.empty()) {
+        return;
+    }
+    std::vector<std::wstring> lines = LoadList(kProgramFoldersKey);
+    const std::wstring prefix = exe + L"\t";
+    lines.erase(std::remove_if(lines.begin(), lines.end(),
+                               [&](const std::wstring& l) { return l.compare(0, prefix.size(), prefix) == 0; }),
+                lines.end());
+    lines.insert(lines.begin(), prefix + path);
+    if (lines.size() > kMaxProgramFolders) {
+        lines.resize(kMaxProgramFolders);
+    }
+    SaveList(kProgramFoldersKey, lines);
+}
+
 // ---------------------------------------------------------------------------
 // Reading the folders open in File Explorer
 // ---------------------------------------------------------------------------
@@ -717,6 +817,43 @@ std::vector<std::wstring> GetOpenExplorerFolders() {
     }
     for (const auto& e : entries) {
         add(e.path);
+    }
+    return result;
+}
+
+// File system folders in File Explorer's Quick Access (pinned and frequent).
+// Read once per dialog, on the worker thread.
+std::vector<std::wstring> GetQuickAccessFolders(int maxCount) {
+    std::vector<std::wstring> result;
+    ComPtr<IShellItem> root;
+    if (FAILED(SHCreateItemFromParsingName(kQuickAccessFolder, nullptr, kIID_IShellItem, root.PutVoid()))) {
+        return result;
+    }
+    ComPtr<IEnumShellItems> items;
+    if (FAILED(root->BindToHandler(nullptr, kBHID_EnumItems, kIID_IEnumShellItems, items.PutVoid())) || !items) {
+        return result;
+    }
+    // Quick Access also lists drives and libraries; keep plain folders only,
+    // and stop after a bounded number of entries.
+    for (int seen = 0; seen < 64 && static_cast<int>(result.size()) < maxCount; seen++) {
+        ComPtr<IShellItem> item;
+        ULONG fetched = 0;
+        if (items->Next(1, item.Put(), &fetched) != S_OK || fetched != 1 || !item) {
+            break;
+        }
+        SFGAOF attrs = 0;
+        const SFGAOF wanted = SFGAO_FOLDER | SFGAO_FILESYSTEM;
+        if (FAILED(item->GetAttributes(wanted, &attrs)) || (attrs & wanted) != wanted) {
+            continue;
+        }
+        PWSTR path = nullptr;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) {
+            std::wstring p = path;
+            CoTaskMemFree(path);
+            if (p.size() > 3 && !ContainsPath(result, p)) {  // skip drive roots like "C:\"
+                result.push_back(p);
+            }
+        }
     }
     return result;
 }
@@ -1010,21 +1147,34 @@ void RefreshItems(bool force) {
             openShown.push_back(p);
         }
     }
+    std::vector<std::wstring> quick;
+    if (g_settings.showQuickAccess) {
+        for (const auto& p : g_quickAccess) {
+            if (!ContainsPath(pinned, p) && !ContainsPath(open, p) && DirExistsQuick(p)) {
+                quick.push_back(p);
+            }
+        }
+    }
     std::vector<std::wstring> recent;
     if (g_settings.showRecent && g_settings.recentCount > 0) {
         for (const auto& p : LoadRecent()) {
             if (static_cast<int>(recent.size()) >= g_settings.recentCount) {
                 break;
             }
-            if (!ContainsPath(open, p) && !ContainsPath(pinned, p) && DirExistsQuick(p)) {
+            if (!ContainsPath(open, p) && !ContainsPath(pinned, p) && !ContainsPath(quick, p) && DirExistsQuick(p)) {
                 recent.push_back(p);
             }
         }
     }
     const std::wstring current = GetDialogFolder(g_curDlg);
+    if (!current.empty() && !SamePath(current, g_lastRecordedFolder)) {
+        // Remembered for "Auto-jump target: the last folder used in this program".
+        SaveProgramFolder(g_exeName, current);
+        g_lastRecordedFolder = current;
+    }
 
     std::wstring signature = current + L"\x02";
-    for (const auto* list : {&pinned, &openShown, &recent}) {
+    for (const auto* list : {&pinned, &openShown, &quick, &recent}) {
         for (const auto& p : *list) {
             signature += p + L"\n";
         }
@@ -1063,6 +1213,12 @@ void RefreshItems(bool force) {
         g_items.push_back({ItemKind::Section, Str().openSection});
         for (const auto& p : openShown) {
             addFolder(p, FolderSource::Open);
+        }
+    }
+    if (!quick.empty()) {
+        g_items.push_back({ItemKind::Section, Str().quickAccessSection});
+        for (const auto& p : quick) {
+            addFolder(p, FolderSource::QuickAccess);
         }
     }
     if (!recent.empty()) {
@@ -1425,6 +1581,7 @@ void CreateTooltip() {
 void HidePanel() {
     HideTooltip();
     if (g_panelVisible) {
+        KillTimer(g_panel, TIMER_FADE);
         ShowWindow(g_panel, SW_HIDE);
         KillTimer(g_panel, TIMER_REFRESH);
         g_panelVisible = false;
@@ -1495,6 +1652,10 @@ void PlacePanel(bool force) {
     bool show = !g_panelVisible;
     if (show) {
         UpdateColors();
+        // Fade in (see TIMER_FADE); the panel is a layered window for this.
+        g_fadeAlpha = 0;
+        SetLayeredWindowAttributes(g_panel, 0, 0, LWA_ALPHA);
+        SetTimer(g_panel, TIMER_FADE, 15, nullptr);
     }
     SetWindowPos(g_panel, HWND_TOPMOST, x, y, pw, ph, SWP_NOACTIVATE | (show ? SWP_SHOWWINDOW : 0));
     ClampScroll();
@@ -1508,6 +1669,11 @@ void PlacePanel(bool force) {
 void Watch() {
     if (g_menuOpen) {
         return;  // the panel owns the foreground while its menu is open
+    }
+    if (g_settings.excluded) {
+        HidePanel();
+        KillTimer(g_panel, TIMER_WATCH);
+        return;
     }
     HWND fg = GetForegroundWindow();
     HWND cur = g_curDlg;
@@ -1532,6 +1698,14 @@ void Watch() {
         g_curDlg = fg;
         g_scroll = 0;
         EnsureKeyboardHook(fg);
+        // Read the program's last folder before RefreshItems() records the
+        // folder this dialog opened in.
+        g_autoNavTarget.clear();
+        if (g_settings.autoNavigate && g_settings.autoTarget == AutoTarget::Program) {
+            g_autoNavTarget = LoadProgramFolder(g_exeName);
+        }
+        g_quickAccess = g_settings.showQuickAccess ? GetQuickAccessFolders(kMaxQuickAccess)
+                                                   : std::vector<std::wstring>();
         RefreshItems(true);
         if (g_settings.autoNavigate) {
             SetTimer(g_panel, TIMER_AUTONAV, 300, nullptr);
@@ -1786,9 +1960,13 @@ LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                     KillTimer(hwnd, TIMER_AUTONAV);
                     HWND dlg = g_curDlg;
                     if (dlg && GetForegroundWindow() == dlg) {
-                        std::vector<std::wstring> open = GetOpenExplorerFolders();
-                        if (!open.empty()) {
-                            GoTo(dlg, open.front());
+                        std::wstring target = g_autoNavTarget;
+                        if (target.empty() || !DirExistsQuick(target)) {
+                            std::vector<std::wstring> open = GetOpenExplorerFolders();
+                            target = open.empty() ? std::wstring() : open.front();
+                        }
+                        if (!target.empty()) {
+                            GoTo(dlg, target);
                         }
                     }
                     break;
@@ -1796,6 +1974,13 @@ LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 case TIMER_TOOLTIP:
                     KillTimer(hwnd, TIMER_TOOLTIP);
                     ShowTooltip();
+                    break;
+                case TIMER_FADE:
+                    g_fadeAlpha = std::min(255, g_fadeAlpha + 51);
+                    SetLayeredWindowAttributes(hwnd, 0, static_cast<BYTE>(g_fadeAlpha), LWA_ALPHA);
+                    if (g_fadeAlpha >= 255) {
+                        KillTimer(hwnd, TIMER_FADE);
+                    }
                     break;
             }
             return 0;
@@ -1810,6 +1995,7 @@ bool EnsurePanel() {
     HINSTANCE instance = ModuleInstance();
     if (!g_classRegistered) {
         WNDCLASSEXW wc = {sizeof(wc)};
+        wc.style = CS_DROPSHADOW;
         wc.lpfnWndProc = PanelWndProc;
         wc.hInstance = instance;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -1820,12 +2006,13 @@ bool EnsurePanel() {
         }
         g_classRegistered = true;
     }
-    g_panel = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, kPanelClass, L"Explorer folders",
-                              WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, instance, nullptr);
+    g_panel = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED, kPanelClass,
+                              L"Explorer folders", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, instance, nullptr);
     if (!g_panel) {
         Wh_Log(L"CreateWindowEx failed: %u", GetLastError());
         return false;
     }
+    SetLayeredWindowAttributes(g_panel, 0, 255, LWA_ALPHA);  // a layered window is invisible until set
     DWORD corners = 2;  // DWMWCP_ROUND (Windows 11)
     DwmSetWindowAttribute(g_panel, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corners, sizeof(corners));
     CreateTooltip();
@@ -1854,7 +2041,7 @@ void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject,
             break;
         case EVENT_SYSTEM_FOREGROUND:
         case EVENT_SYSTEM_DIALOGSTART:
-            if (GetClassStr(hwnd) == L"#32770" && EnsurePanel()) {
+            if (!g_settings.excluded && GetClassStr(hwnd) == L"#32770" && EnsurePanel()) {
                 SetTimer(g_panel, TIMER_WATCH, 150, nullptr);
                 Watch();
             }
@@ -1872,7 +2059,11 @@ void OnSettingsChanged() {
         return;
     }
     UpdateColors();
-    if (!g_settings.showPanel) {
+    if (g_settings.excluded) {
+        HidePanel();
+        RemoveKeyboardHook();
+        g_curDlg = nullptr;
+    } else if (!g_settings.showPanel) {
         HidePanel();
     } else if (g_panelVisible) {
         RefreshItems(true);
@@ -1887,6 +2078,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
 
     HRESULT hrCom = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     g_navMsg = RegisterWindowMessageW(L"WhFileDialogExplorerFolders.Navigate");
+    g_exeName = GetExeName();
     LoadSettings();
 
     g_winEventHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_DIALOGSTART, nullptr, WinEventProc,
