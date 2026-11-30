@@ -31,7 +31,7 @@ git add mods/file-dialog-explorer-folders.wh.cpp
 ```
 
 ```bash
-git commit -m "Explorer Folders in File Dialogs 1.0" -m "Initial release: shows the folders open in File Explorer next to Open/Save dialogs."
+git commit -m "Explorer Folders in File Dialogs 1.1" -m "Initial release: shows the folders open in File Explorer next to Open/Save dialogs."
 ```
 
 ```bash

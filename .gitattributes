@@ -1,3 +1,2 @@
 * text=auto
-*.ahk text eol=crlf
 *.wh.cpp text eol=lf

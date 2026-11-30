@@ -2,7 +2,7 @@
 // @id              file-dialog-explorer-folders
 // @name            Explorer Folders in File Dialogs
 // @description     Shows the folders you have open in File Explorer next to every Open/Save dialog, so you can jump to them with one click
-// @version         1.0
+// @version         1.1
 // @author          Mulhamx4
 // @github          https://github.com/Mulhamx4
 // @homepage        https://github.com/Mulhamx4/windhawk-file-dialog-explorer-folders
@@ -40,8 +40,10 @@ name in a Save dialog, the mod keeps it.
   programs use. Programs that draw their own custom dialog are not supported.
 * A program running as administrator can't read the File Explorer windows of
   a normal user session, so only the recent folders are shown for it.
-* In a "Select folder" dialog, clicking a folder selects it and closes the
-  dialog.
+* Clicking a folder only moves the dialog there; it never presses Save or
+  Open. In a "Select folder" dialog, press *Select Folder* yourself.
+* Microsoft Office shows its own Save/Open page first. Click *Browse* (or
+  *More options*) to get the Windows dialog, and the panel appears.
 
 ---
 
@@ -626,30 +628,31 @@ std::vector<std::wstring> GetOpenExplorerFolders() {
 // Navigating the dialog. The actual work runs on the dialog's own thread,
 // through a short-lived WH_CALLWNDPROC hook.
 // ---------------------------------------------------------------------------
+constexpr UINT kGetIShellBrowser = WM_USER + 7;  // CWM_GETISHELLBROWSER
+
 void NavigateOnDialogThread(NavRequest* req) {
-    HWND edit = FindFileNameEdit(req->dlg);
-    if (!edit) {
+    // Navigate through the dialog's own IShellBrowser. This never touches the
+    // file name box and never presses OK, so it cannot save or open a file.
+    // (Typing "path\" into the file name box and sending IDOK was used before,
+    // but some dialogs, such as Notepad's, then saved under the old name.)
+    auto* browser = reinterpret_cast<IShellBrowser*>(SendMessageW(req->dlg, kGetIShellBrowser, 0, 0));
+    if (!browser) {
+        Wh_Log(L"Dialog did not return an IShellBrowser; not navigating");
         return;
     }
-    std::wstring oldText = GetWindowTextStr(edit);
-    if (!oldText.empty() && oldText.back() == L'\\') {
-        oldText.clear();  // leftover from an earlier jump
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    HRESULT hr = SHParseDisplayName(req->path.c_str(), nullptr, &pidl, 0, nullptr);
+    if (FAILED(hr) || !pidl) {
+        Wh_Log(L"SHParseDisplayName failed: 0x%08X", static_cast<unsigned>(hr));
+        return;
     }
-    std::wstring target = req->path;
-    if (target.back() != L'\\') {
-        target += L'\\';
+    hr = browser->BrowseObject(pidl, SBSP_SAMEBROWSER | SBSP_ABSOLUTE);
+    CoTaskMemFree(pidl);
+    if (FAILED(hr)) {
+        Wh_Log(L"BrowseObject failed: 0x%08X", static_cast<unsigned>(hr));
+        return;
     }
-
-    // Typing a folder path into the file name box and pressing OK makes the
-    // dialog navigate to that folder. It works for both old and new dialogs.
-    SetWindowTextW(edit, target.c_str());
-    SendMessageW(req->dlg, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED),
-                 reinterpret_cast<LPARAM>(GetDlgItem(req->dlg, IDOK)));
-
-    req->edit = edit;
-    req->oldText = oldText;
-    req->target = target;
-    req->done = true;
+    req->done = true;  // req->edit stays null: there is no file name to restore
 }
 
 LRESULT CALLBACK NavCallWndProc(int code, WPARAM wParam, LPARAM lParam) {
@@ -972,6 +975,28 @@ RECT Mirror(RECT r, int width) {
     return {width - r.right, r.top, width - r.left, r.bottom};
 }
 
+// True when the first strongly directional character is right-to-left
+// (Arabic, Hebrew, ...). Such names are drawn as RTL paragraphs so that,
+// for example, "<arabic> 5" reads in the right order in an English panel.
+bool StartsWithRtl(const std::wstring& text) {
+    if (text.empty()) {
+        return false;
+    }
+    std::vector<WORD> types(text.size());
+    if (!GetStringTypeW(CT_CTYPE2, text.c_str(), static_cast<int>(text.size()), types.data())) {
+        return false;
+    }
+    for (WORD t : types) {
+        if (t == C2_RIGHTTOLEFT) {
+            return true;
+        }
+        if (t == C2_LEFTTORIGHT) {
+            return false;
+        }
+    }
+    return false;
+}
+
 void FillSolid(HDC dc, const RECT& r, COLORREF color) {
     SetBkColor(dc, color);
     ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &r, nullptr, 0, nullptr);
@@ -1087,8 +1112,10 @@ void PaintPanel(HDC target) {
                 RECT nameRc = Mirror({textLeft, y + Sc(4), textRight, y + item.height / 2 + Sc(1)}, W);
                 SelectObject(dc, g_fontName);
                 SetTextColor(dc, g_colors.text);
+                const UINT nameAlign =
+                    (rtl || StartsWithRtl(item.text)) ? (DT_RIGHT | DT_RTLREADING) : DT_LEFT;
                 DrawTextW(dc, item.text.c_str(), -1, &nameRc,
-                          DT_SINGLELINE | DT_BOTTOM | DT_END_ELLIPSIS | DT_NOPREFIX | align);
+                          DT_SINGLELINE | DT_BOTTOM | DT_END_ELLIPSIS | DT_NOPREFIX | nameAlign);
 
                 RECT pathRc = Mirror({textLeft, y + item.height / 2 + Sc(2), textRight, y + item.height - Sc(4)}, W);
                 SelectObject(dc, g_fontPath);
@@ -1177,16 +1204,35 @@ void PlacePanel(bool force) {
 
     const int pw = Sc(g_settings.panelWidth);
     const int gap = Sc(6);
-    const int ph = std::max(static_cast<int>(d.bottom - d.top), Sc(260));
+    int ph = std::max(static_cast<int>(d.bottom - d.top), Sc(260));
     int x;
+    int y = d.top;
     if (d.right + gap + pw <= work.right) {
         x = d.right + gap;
     } else if (d.left - gap - pw >= work.left) {
         x = d.left - gap - pw;
     } else {
-        x = work.right - pw;
+        // No room beside the dialog (maximized, or as wide as the screen).
+        // Overlay the right side of the file list only, so the address bar,
+        // search box, file name box and Save/Cancel buttons stay usable.
+        HWND view = FindDescendant(dlg, PredClassIs, L"SHELLDLL_DefView");
+        RECT v;
+        if (!view || !GetWindowRect(view, &v)) {
+            HidePanel();
+            return;
+        }
+        const int scrollBar = Sc(18);
+        const int right = std::min(static_cast<int>(v.right), static_cast<int>(work.right)) - scrollBar;
+        const int top = std::max(static_cast<int>(v.top), static_cast<int>(work.top)) + Sc(4);
+        const int bottom = std::min(static_cast<int>(v.bottom), static_cast<int>(work.bottom)) - Sc(4);
+        if (bottom - top < Sc(160) || right - pw < v.left) {
+            HidePanel();  // too small to be useful; the hotkeys still work
+            return;
+        }
+        x = right - pw;
+        y = top;
+        ph = bottom - top;
     }
-    int y = d.top;
     if (y + ph > work.bottom) {
         y = std::max(static_cast<int>(work.top), static_cast<int>(work.bottom) - ph);
     }
