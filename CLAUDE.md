@@ -9,6 +9,8 @@ A Windhawk mod (`mods/file-dialog-explorer-folders.wh.cpp`, a single C++ file) t
 - Version 1.1 compiles in Windhawk and passed the whole `TESTING.md` checklist on Windows 11: Notepad, Illustrator, Chrome/Edge, Office (through *Browse*), Paint, 32-bit regedit as admin, the folder picker, two monitors with different DPI, and all settings.
 - The repo is published at https://github.com/Mulhamx4/windhawk-file-dialog-explorer-folders (`origin`, branch `main`).
 - Next step: submit to windhawk-mods (`SUBMITTING.md`).
+- CI (`.github/workflows/compile-check.yml`): MinGW g++ x64/x86, llvm-mingw Clang C++23 x64/x86 (Windhawk's compiler), and unit tests on windows-latest via MSYS2 (`scripts/run-unit-tests.sh`, `tests/unit_tests.cpp`). The tests `#include` the mod file with `tests/test_stub.h` (in-memory `Wh_*` storage), so keep testable logic in plain functions. `release.yml` publishes a GitHub release with the mod file whenever `@version` changes on main.
+- `LOG_VERBOSE(...)` logs only with the `verboseLog` setting. Don't pass it locals that exist only for logging: the stub turns `Wh_Log` into nothing, and `-Werror` then fails on unused variables.
 - Local compile check: MinGW isn't installed on the user's PC. CI runs `scripts/compile-check.sh` on every push. A rough local check: `clang++ --target=x86_64-pc-windows-msvc -fsyntax-only -DNOMINMAX -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -include scripts/windhawk_stub.h ...`. Ignore errors from MSVC STL headers; only `mods/...` errors matter.
 
 ## How to test with the user

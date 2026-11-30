@@ -1,0 +1,138 @@
+// Unit tests for the mod's logic that doesn't need a dialog on screen:
+// stored lists, pins, per-program folders, names, and text direction.
+// Built and run on Windows by scripts/run-unit-tests.sh (CI: windows-latest).
+#include "../mods/file-dialog-explorer-folders.wh.cpp"
+
+#include <cstdio>
+
+namespace {
+
+int g_failures = 0;
+
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        if (!(cond)) {                                                  \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            g_failures++;                                               \
+        }                                                               \
+    } while (0)
+
+using List = std::vector<std::wstring>;
+
+void TestLines() {
+    CHECK(SplitLines(L"").empty());
+    CHECK((SplitLines(L"a\nb\n") == List{L"a", L"b"}));
+    CHECK((SplitLines(L"a\n\nb") == List{L"a", L"b"}));
+    CHECK(JoinLines({L"a", L"b"}) == L"a\nb\n");
+    CHECK(SplitLines(JoinLines({L"C:\\x", L"D:\\y"})) == (List{L"C:\\x", L"D:\\y"}));
+}
+
+void TestPushFront() {
+    List l = {L"C:\\A", L"C:\\B", L"C:\\C"};
+    PushFront(l, {L"c:\\c"}, 3);  // same folder, other case: moves, no duplicate
+    CHECK((l == List{L"c:\\c", L"C:\\A", L"C:\\B"}));
+    PushFront(l, {L"C:\\D", L"C:\\E"}, 3);  // most recent first, limit kept
+    CHECK((l == List{L"C:\\D", L"C:\\E", L"c:\\c"}));
+    CHECK(ContainsPath(l, L"C:\\C"));
+    RemovePath(l, L"C:\\E");
+    CHECK((l == List{L"C:\\D", L"c:\\c"}));
+}
+
+void TestRecentStorage() {
+    TestStore().clear();
+    RememberFolders({L"C:\\One", L"C:\\Two"});
+    RememberFolders({L"C:\\Three"});
+    CHECK((LoadRecent() == List{L"C:\\Three", L"C:\\One", L"C:\\Two"}));
+    ForgetRecent(L"c:\\one");
+    CHECK((LoadRecent() == List{L"C:\\Three", L"C:\\Two"}));
+    List many;
+    for (int i = 0; i < 40; i++) {
+        many.push_back(L"C:\\F" + std::to_wstring(i));
+    }
+    RememberFolders(many);
+    CHECK(LoadRecent().size() == kMaxStoredRecent);
+    CHECK(LoadRecent().front() == L"C:\\F0");
+}
+
+void TestPins() {
+    TestStore().clear();
+    SetPinned(L"C:\\A", true);
+    SetPinned(L"C:\\B", true);
+    CHECK((LoadPinned() == List{L"C:\\A", L"C:\\B"}));  // new pins go last
+    SetPinned(L"C:\\A", true);                           // pinning again moves it last
+    CHECK((LoadPinned() == List{L"C:\\B", L"C:\\A"}));
+    SetPinned(L"c:\\b", false);
+    CHECK((LoadPinned() == List{L"C:\\A"}));
+    for (int i = 0; i < 25; i++) {
+        SetPinned(L"C:\\P" + std::to_wstring(i), true);
+    }
+    CHECK(LoadPinned().size() == kMaxPinned);
+    CHECK(LoadPinned().back() == L"C:\\P24");
+}
+
+void TestCollapsed() {
+    TestStore().clear();
+    CHECK(!LoadCollapsed());
+    SaveCollapsed(true);
+    CHECK(LoadCollapsed());
+    SaveCollapsed(false);
+    CHECK(!LoadCollapsed());
+}
+
+void TestProgramFolders() {
+    TestStore().clear();
+    CHECK(LoadProgramFolder(L"a.exe").empty());
+    SaveProgramFolder(L"a.exe", L"C:\\X");
+    SaveProgramFolder(L"aa.exe", L"C:\\Y");
+    SaveProgramFolder(L"a.exe", L"C:\\Z");
+    CHECK(LoadProgramFolder(L"a.exe") == L"C:\\Z");
+    CHECK(LoadProgramFolder(L"aa.exe") == L"C:\\Y");  // no prefix mix-up
+    CHECK(LoadProgramFolder(L"b.exe").empty());
+    CHECK(LoadList(kProgramFoldersKey).size() == 2);
+}
+
+void TestNames() {
+    CHECK(LeafName(L"D:\\Work\\Photos") == L"Photos");
+    CHECK(LeafName(L"D:\\Work\\Photos\\") == L"Photos");
+    CHECK(LeafName(L"C:\\") == L"C:\\");
+    CHECK(ParentPath(L"D:\\Work\\Photos") == L"D:\\Work");
+    CHECK(LeafName(ParentPath(L"\\\\server\\share\\dir")) == L"share");
+
+    std::vector<Item> items;
+    items.push_back({ItemKind::Section, L"RECENT"});
+    items.push_back({ItemKind::Folder, L"PNG", L"D:\\Brand\\PNG"});
+    items.push_back({ItemKind::Folder, L"png", L"D:\\Other\\png"});
+    items.push_back({ItemKind::Folder, L"Docs", L"D:\\Docs"});
+    DisambiguateNames(items);
+    CHECK(items[0].text == L"RECENT");
+    CHECK(items[1].text == L"PNG  \x00B7  Brand");
+    CHECK(items[2].text == L"png  \x00B7  Other");
+    CHECK(items[3].text == L"Docs");
+}
+
+void TestTextDirection() {
+    CHECK(StartsWithRtl(L"\x0627\x0644\x0639\x0631\x0636 5"));  // Arabic word, then 5
+    CHECK(StartsWithRtl(L"5 \x0627\x0644\x0639\x0631\x0636"));  // digits are not strong
+    CHECK(!StartsWithRtl(L"Report \x0627\x0644\x0639\x0631\x0636"));
+    CHECK(!StartsWithRtl(L"123"));
+    CHECK(!StartsWithRtl(L""));
+}
+
+}  // namespace
+
+int main() {
+    TestLines();
+    TestPushFront();
+    TestRecentStorage();
+    TestPins();
+    TestCollapsed();
+    TestProgramFolders();
+    TestNames();
+    TestTextDirection();
+    if (g_failures) {
+        std::printf("%d check(s) failed\n", g_failures);
+        return 1;
+    }
+    std::printf("All checks passed\n");
+    return 0;
+}

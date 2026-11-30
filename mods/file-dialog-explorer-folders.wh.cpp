@@ -2,7 +2,7 @@
 // @id              file-dialog-explorer-folders
 // @name            Explorer Folders in File Dialogs
 // @description     Shows the folders you have open in File Explorer next to every Open/Save dialog, so you can jump to them with one click
-// @version         1.3
+// @version         1.4
 // @author          Mulhamx4
 // @github          https://github.com/Mulhamx4
 // @homepage        https://github.com/Mulhamx4/windhawk-file-dialog-explorer-folders
@@ -111,6 +111,9 @@ expand it. The folder the dialog is showing right now is marked with a bar.
   - auto: Follow Windows
   - en: English
   - ar: العربية (Arabic)
+- verboseLog: false
+  $name: Detailed logging
+  $description: Write more lines to the Windhawk log (dialogs found, folders, navigation). Turn on only when reporting a problem
 */
 // ==/WindhawkModSettings==
 
@@ -219,6 +222,7 @@ struct Settings {
     int panelWidth = 320;
     Theme theme = Theme::Auto;
     bool arabic = false;
+    bool verboseLog = false;
 };
 
 // To add a language: add a Strings table, then pick it in Str() and in the
@@ -298,6 +302,15 @@ std::atomic<bool> g_hotkeysEnabled{true};
 
 // Owned by the worker thread.
 Settings g_settings;
+
+// Extra log lines, only with the "Detailed logging" setting on. Errors are
+// always logged with Wh_Log.
+#define LOG_VERBOSE(...)               \
+    do {                               \
+        if (g_settings.verboseLog) {   \
+            Wh_Log(__VA_ARGS__);       \
+        }                              \
+    } while (0)
 HWND g_panel;
 bool g_classRegistered;
 HWINEVENTHOOK g_winEventHook;
@@ -534,6 +547,7 @@ void LoadSettings() {
     s.showPanel = Wh_GetIntSetting(L"showPanel") != 0;
     s.autoNavigate = Wh_GetIntSetting(L"autoNavigate") != 0;
     s.showQuickAccess = Wh_GetIntSetting(L"showQuickAccess") != 0;
+    s.verboseLog = Wh_GetIntSetting(L"verboseLog") != 0;
     s.excluded = IsExcludedProgram();
     PCWSTR target = Wh_GetStringSetting(L"autoNavigateTarget");
     if (wcscmp(target, L"program") == 0) {
@@ -945,6 +959,7 @@ bool NavigateDialog(HWND dlg, const std::wstring& path) {
     if (done) {
         RememberFolders({path});
     }
+    LOG_VERBOSE(L"Navigate to %s: %s", path.c_str(), done ? L"done" : L"failed");
     return done;
 }
 
@@ -1707,6 +1722,9 @@ void Watch() {
         g_quickAccess = g_settings.showQuickAccess ? GetQuickAccessFolders(kMaxQuickAccess)
                                                    : std::vector<std::wstring>();
         RefreshItems(true);
+        LOG_VERBOSE(L"Dialog found in %s: %d items, %d Quick Access folders, program folder '%s'",
+                    g_exeName.c_str(), static_cast<int>(g_items.size()), static_cast<int>(g_quickAccess.size()),
+                    g_autoNavTarget.c_str());
         if (g_settings.autoNavigate) {
             SetTimer(g_panel, TIMER_AUTONAV, 300, nullptr);
         }
@@ -2054,6 +2072,7 @@ void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject,
 // ---------------------------------------------------------------------------
 void OnSettingsChanged() {
     LoadSettings();
+    LOG_VERBOSE(L"Settings changed; %s is %s", g_exeName.c_str(), g_settings.excluded ? L"excluded" : L"included");
     g_signature.clear();
     if (!g_panel) {
         return;

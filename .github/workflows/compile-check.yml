@@ -5,7 +5,8 @@ on:
   pull_request:
 
 jobs:
-  build:
+  mingw-gcc:
+    name: MinGW g++ (x64, x86)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -13,3 +14,38 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64 g++-mingw-w64-i686
       - name: Compile the mod for x64 and x86
         run: ./scripts/compile-check.sh
+
+  llvm-mingw-clang:
+    name: llvm-mingw Clang, C++23 (Windhawk's compiler)
+    runs-on: ubuntu-latest
+    env:
+      LLVM_MINGW: llvm-mingw-20240619-ucrt-ubuntu-20.04-x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install llvm-mingw
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/llvm-mingw.tar.xz" \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/20240619/$LLVM_MINGW.tar.xz"
+          tar -xf "$RUNNER_TEMP/llvm-mingw.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
+      - name: Compile the mod for x64 and x86
+        env:
+          CXX_LIST: x86_64-w64-mingw32-clang++ i686-w64-mingw32-clang++
+          CXX_STD: c++23
+          LDFLAGS_EXTRA: -static
+        run: ./scripts/compile-check.sh
+
+  unit-tests:
+    name: Unit tests (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Build and run the unit tests
+        run: ./scripts/run-unit-tests.sh

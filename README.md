@@ -132,7 +132,8 @@
 
 - قائمة التجارب اليدوية: [TESTING.md](TESTING.md)
 - طريقة النشر في متجر Windhawk: [SUBMITTING.md](SUBMITTING.md)
-- فحص البناء على لينكس (MinGW): `./scripts/compile-check.sh`، ويعمل تلقائياً في GitHub Actions مع كل push.
+- فحص البناء: `./scripts/compile-check.sh`. يعمل تلقائياً في GitHub Actions مع كل push، بمترجمين: MinGW g++، وClang من llvm-mingw (نفس مترجم Windhawk، C++23).
+- اختبارات الوحدة: `./scripts/run-unit-tests.sh` (تحتاج g++ لويندوز، مثل MSYS2). تختبر القوائم المحفوظة والتثبيت ومجلد كل برنامج وأسماء المجلدات واتجاه النص، وتعمل على ويندوز في GitHub Actions.
 - لمعرفة ما يحدث أثناء التشغيل: في Windhawk افتح الإضافة، ثم **Advanced** ← **Debug logging**، ثم شاهد السجل من **Log**.
 
 ## الترخيص
